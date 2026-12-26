@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-private/
+.cache/
+.env*
+!.env.example
+test-results/
+playwright-report/
+*.log
