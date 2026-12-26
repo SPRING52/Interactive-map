@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vitest'
+import { areaAt, areaPainter } from '../src/mapAreas'
+import { readFileSync } from 'node:fs'
+import { booleanPointInPolygon } from '@turf/boolean-point-in-polygon'
+import { cities, hierarchy, matches, type Data } from '../src/model'
+import { amount } from '../src/i18n'
+import { description, photos } from '../src/PlaceInfo'
+const load = (key: string) => JSON.parse(readFileSync('public/data/' + key + '.json', 'utf8'))
+const data: Data = { areas: load('areas'), places: load('places') }
+const { shapes, below, path, contains } = hierarchy(data)
+const areas: Data['areas']['features'] = JSON.parse(readFileSync('data/municipal.json', 'utf8')).features
+const originals = new Map(areas.map((a) => [a.properties.id, a]))
+const oodi = data.places.find((p) => p.id === 51342)!
+describe('Seutukartta', () => {
+  it('keeps unique hierarchical keys and city totals', () => {
+    expect(areas.length).toBe(data.areas.features.length)
+    expect(
+      [...cities, { code: '235' }].map(
+        (c) => areas.filter((f) => f.properties.city === c.code && f.properties.level === 3).length,
+      ),
+    ).toEqual([148, 88, 61, 9])
+    for (const f of areas) if (f.properties.parent) expect(shapes.has(f.properties.parent)).toBe(true)
+  })
+  it('does not count the enclave or its shared border twice', () => {
+    const k = originals.get('0-235')!,
+      e = originals.get('0-049')!
+    expect(booleanPointInPolygon([24.725943, 60.21083], k)).toBe(true)
+    expect(booleanPointInPolygon([24.725943, 60.21083], e)).toBe(false)
+    for (const shape of [k, e])
+      expect(booleanPointInPolygon([24.69076334, 60.21957861], shape, { ignoreBoundary: true })).toBe(
+        false,
+      )
+  })
+  it('maps every place to one smallest area and its municipality', () => {
+    const small = areas.filter((a) => a.properties.level === 3)
+    expect(new Set(data.places.map((p) => p.id)).size).toBe(data.places.length)
+    for (const name of ['Karjakaivon', 'Luukin', 'Pirttimäen', 'Talosaaren']) {
+      expect(data.places.filter((p) => p.name === name + ' ulkoilualue')).toHaveLength(1)
+    }
+    for (const p of data.places) {
+      const ids = small
+        .filter((a) => booleanPointInPolygon(p.xy, a, { ignoreBoundary: true }))
+        .map((a) => a.properties.id)
+      expect(ids).toEqual([p.area])
+      expect(contains('0-' + p.city, p)).toBe(true)
+      expect(booleanPointInPolygon(p.xy, originals.get('0-' + p.city)!)).toBe(true)
+      expect(booleanPointInPolygon(p.xy, shapes.get(p.area)!, { ignoreBoundary: true })).toBe(true)
+    }
+  })
+  it('preserves the island and Oodi locations', () => {
+    expect(oodi.xy).toEqual([24.938158, 60.17397])
+    expect(path(oodi.area).map((a) => a.name)).toEqual(['Helsinki', 'Eteläinen', 'Vironniemi', 'Kluuvi'])
+    const island = data.places.find((p) => p.name === 'Suomenlinna-museo')!
+    expect(shapes.get(island.area)?.properties.name).toBe('Suomenlinna')
+  })
+  it('skips redundant levels without inventing toponyms', () => {
+    expect(below('0-235')).toHaveLength(4)
+    expect(below('2-0924061000')).toEqual([])
+    expect(path('3-2351001002').map((a) => a.name)).toEqual(['Espoo', 'Kauniainen', '№ 001', '№ 002'])
+    expect(below().length).toBe(3)
+    expect(data.places.filter((p) => p.city === '235' && contains('0-049', p))).toHaveLength(7)
+  })
+  it('keeps the complete official geometry, including the sea and forest', () => {
+    for (const f of areas) {
+      const displayed = shapes.get(f.properties.id)!
+      expect(displayed.bbox).toEqual(f.bbox)
+      expect(JSON.stringify(displayed.geometry) === JSON.stringify(f.geometry)).toBe(true)
+    }
+    const active = data.areas.features.filter((f) => f.properties.level === 3)
+    const onMap = (xy: number[]) => active.some((f) => booleanPointInPolygon(xy, f))
+    expect(onMap([24.93, 60.05])).toBe(true)
+    expect(onMap([24.515, 60.29])).toBe(true)
+    expect(onMap([24.945707, 60.17548])).toBe(true)
+    expect(onMap([24.724676, 60.208275])).toBe(true)
+    expect(below('2-0916603000').some((a) => a.properties.name === 'Aluemeri')).toBe(true)
+  })
+  it('selects the same visible level from overlapping map hits in either order', () => {
+    for (const p of data.places) {
+      const hits = data.areas.features
+        .filter((f) => booleanPointInPolygon(p.xy, f))
+        .map((f) => f.properties)
+      let parent
+      for (const child of path(p.area)) {
+        expect(areaAt(hits, parent, below(parent?.properties.id))).toBe(child.id)
+        expect(areaAt(hits.reverse(), parent, below(parent?.properties.id))).toBe(child.id)
+        parent = shapes.get(child.id)
+      }
+    }
+  })
+  it('keeps hit geometry fixed and only repaints changed highlights', () => {
+    const map = { setFeatureState: vi.fn(), removeFeatureState: vi.fn() }
+    const paint = areaPainter(map, data.areas)
+    paint('0-049', [], true)
+    expect(map.setFeatureState).toHaveBeenCalledWith(
+      { source: 'areas', id: '0-235' },
+      { interior: true },
+    )
+    map.setFeatureState.mockClear()
+    for (let i = 0; i < 100; i++) paint('0-049', [], true)
+    expect(map.setFeatureState).not.toHaveBeenCalled()
+    expect(map.removeFeatureState).not.toHaveBeenCalled()
+    paint('0-091', [], true)
+    expect(map.removeFeatureState).toHaveBeenCalledWith({ source: 'areas', id: '0-049' })
+    const trail = data.places.find((p) => p.name === 'Sorlammen luontopolku')!
+    paint(trail.area, [], false, trail.area)
+    expect(map.setFeatureState).toHaveBeenCalledWith(
+      { source: 'areas', id: trail.area },
+      { selected: true, opened: true },
+    )
+    paint(trail.area, [], false)
+    expect(map.setFeatureState).toHaveBeenLastCalledWith(
+      { source: 'areas', id: trail.area },
+      expect.objectContaining({ selected: true, opened: false }),
+    )
+  })
+})
+it('supports local Swedish names, addresses, diacritics and plurals', () => {
+  expect(matches(oodi, 'centrumbibliotek')).toBe(true)
+  expect(matches(oodi, 'Toolonlahdenkatu 4')).toBe(true)
+  expect(amount(11, 'ru')).toBe('11 мест')
+  expect(amount(22, 'uk')).toBe('22 місця')
+})
+it('provides localised descriptions and attributed HTTPS photos', () => {
+  for (const p of data.places) {
+    for (const lang of ['ru', 'uk', 'don'] as const)
+      expect(description(p, lang, shapes.get(p.area)!.properties.name).length).toBeGreaterThan(10)
+    if (photos[p.id]) {
+      const photo = photos[p.id]
+      expect(photo.url).toMatch(/^https:/)
+      expect(photo.source).toMatch(/^https:/)
+      expect(photo.credit).toBeTruthy()
+      expect(photo.license).toBeTruthy()
+    }
+  }
+  expect(Object.keys(photos)).toHaveLength(100)
+})

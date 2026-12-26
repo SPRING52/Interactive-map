@@ -1,0 +1,45 @@
+{
+  "name": "helsinki-unlocked",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:private": "vite --mode private --host 127.0.0.1 --port 5173 --strictPort",
+    "build:private": "tsc --noEmit && vite build --mode private --outDir dist-private",
+    "format": "prettier --write src scripts tests *.ts index.html",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "data": "node scripts/import.mjs",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "test:team": "playwright test --config playwright.team.config.ts"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "semi": false,
+    "printWidth": 105
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@fontsource-variable/unbounded": "^6.0.0",
+    "@supabase/supabase-js": "2.121.0",
+    "lucide-react": "^1.96.0",
+    "maplibre-gl": "^6.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@playwright/test": "^1.66.1",
+    "@turf/boolean-point-in-polygon": "^7.5.1",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
