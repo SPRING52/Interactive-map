@@ -35,6 +35,13 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
  insert into auth.users values('${id(3)}','other@example.test','{"provider":"google"}',now());
  `)
     await db.exec(readFileSync('supabase/migrations/20261226144334_private_team.sql', 'utf8'))
+    await db.exec(readFileSync('supabase/migrations/20261227124520_place_marks.sql', 'utf8'))
+    const ids = JSON.parse(readFileSync('public/data/places.json', 'utf8')).map(
+      (p: { id: number }) => p.id,
+    )
+    expect((await db.query('select id from private.catalog_ids order by id')).rows).toEqual(
+      ids.sort((a: number, b: number) => a - b).map((id: number) => ({ id })),
+    )
     await db.exec(
       "insert into private.invites(slot,email) values(1,'first@example.test'),(2,'temporary@example.test')",
     )
@@ -51,7 +58,9 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
     await db.exec('reset role')
     await expect(add(4, 'temporary@example.test')).rejects.toThrow('Invitation required')
     await expect(add(2, 'second@example.test')).rejects.toThrow('Invitation required')
-    await db.exec("insert into private.invites(slot,email) values(2,lower(trim(' Second@example.test ')))")
+    await db.exec(
+      "insert into private.invites(slot,email) values(2,lower(trim(' Second@example.test ')))",
+    )
     await add(2, 'second@example.test')
     await expect(add(4, 'first@example.test')).rejects.toThrow('Invitation required')
     await db.exec(
@@ -65,11 +74,34 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
     const images = () => db.query('select * from storage.objects')
     const upload = (n: number) =>
       db.query("insert into storage.objects values('team-photos',$1)", [id(n) + '/test.jpg'])
+    const mark = () => db.query('insert into public.place_marks(place_id,visited) values(51342,true)')
+    const readMarks = () =>
+      db.query<{
+        user_id: string
+        visited: boolean
+        visited_at: Date | null
+        favorite: boolean
+        wanted: boolean
+      }>('select user_id,visited,visited_at,favorite,wanted from public.place_marks order by user_id')
     await login(0)
+    await expect(mark()).rejects.toThrow()
+    await expect(readMarks()).rejects.toThrow()
     await expect(profiles()).rejects.toThrow(/permission denied/)
     await expect(upload(1)).rejects.toThrow()
     for (const n of [1, 2]) {
       await login(n)
+      await mark()
+      await expect(mark()).rejects.toThrow()
+      await expect(db.query('insert into public.place_marks (place_id) values (-1)')).rejects.toThrow()
+      await expect(
+        db.query('insert into public.place_marks(user_id,place_id) values ($1,7245)', [id(3 - n)]),
+      ).rejects.toThrow()
+      await expect(db.query('update public.place_marks set visited_at=now()')).rejects.toThrow()
+      await expect(db.query('delete from public.place_marks')).rejects.toThrow()
+      expect(
+        (await db.query('update public.place_marks set visited=false where user_id=$1', [id(3 - n)]))
+          .affectedRows,
+      ).toBe(0)
       expect((await profiles()).rows).toHaveLength(2)
       await expect(db.query('select * from private.invites')).rejects.toThrow(/permission denied/)
       expect(
@@ -86,13 +118,36 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
       await expect(upload(3 - n)).rejects.toThrow()
     }
     expect((await images()).rows).toHaveLength(2)
+    const both = (await readMarks()).rows
+    expect(both).toHaveLength(2)
+    expect(both.every((r) => r.visited && r.visited_at)).toBe(true)
+    expect(
+      (await db.query('update public.place_marks set wanted=true,favorite=true where revision=1'))
+        .affectedRows,
+    ).toBe(1)
+    expect((await readMarks()).rows[1]).toEqual({ ...both[1], favorite: true, wanted: true })
+    expect(
+      (await db.query('update public.place_marks set visited=false where revision=1')).affectedRows,
+    ).toBe(0)
+    expect(
+      (await db.query('update public.place_marks set visited=false where revision=2')).affectedRows,
+    ).toBe(1)
+    await login(1)
+    expect((await readMarks()).rows).toEqual([
+      both[0],
+      { user_id: id(2), visited: false, visited_at: null, favorite: true, wanted: true },
+    ])
     expect((await db.query('delete from storage.objects')).affectedRows).toBe(1)
     await login(3)
+    expect((await readMarks()).rows).toEqual([])
+    await expect(mark()).rejects.toThrow()
     expect((await profiles()).rows).toHaveLength(0)
     expect((await images()).rows).toHaveLength(0)
     await expect(upload(3)).rejects.toThrow()
     await db.exec('reset role;delete from private.invites where slot=1')
     await login(1)
+    expect((await readMarks()).rows).toEqual([])
+    expect((await db.query('update public.place_marks set visited=false')).affectedRows).toBe(0)
     expect((await profiles()).rows).toHaveLength(0)
     expect((await images()).rows).toHaveLength(0)
   } finally {

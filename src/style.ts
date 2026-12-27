@@ -6,15 +6,23 @@ import type {
 } from 'maplibre-gl'
 import type { Areas, Place } from './model'
 import { cities } from './model'
+import type { Summary } from './marks'
 
-export function points(places: Place[]) {
+export function points(places: Place[], marks?: Map<number, Summary>) {
   return {
     type: 'FeatureCollection' as const,
-    features: places.map((p) => ({
-      type: 'Feature' as const,
-      geometry: { type: 'Point' as const, coordinates: p.xy },
-      properties: { id: p.id, kind: p.kind },
-    })),
+    features: places.map((p) => {
+      const info = marks?.get(p.id)
+      return {
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: p.xy },
+        properties: {
+          id: p.id,
+          kind: p.kind,
+          ...(info && { visit: info.state, color: info.color }),
+        },
+      }
+    }),
   }
 }
 
@@ -200,15 +208,28 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
       type: 'circle',
       source: 'places',
       paint: {
-        'circle-radius': ['case', ['has', 'point_count'], 16, 8],
+        'circle-radius': ['case', ['has', 'point_count'], 16, ['has', 'visit'], 12, 8],
         'circle-color': [
           'case',
           ['has', 'point_count'],
           '#1c2a42',
+          ['has', 'visit'],
+          ['to-color', ['get', 'color']],
           ['match', ['get', 'kind'], 'park', '#009d7d', 'beach', '#2486d9', 'fun', '#855ada', '#ef5a39'],
         ],
-        'circle-stroke-color': 'white',
+        'circle-stroke-color': ['case', ['==', ['get', 'visit'], 'nobody'], '#596881', 'white'],
         'circle-stroke-width': 2.5,
+      },
+    },
+    {
+      id: 'visit-icons',
+      type: 'symbol',
+      source: 'places',
+      filter: ['in', 'visit', 'mine', 'friend', 'both'],
+      layout: {
+        'icon-image': ['concat', 'visit-', ['get', 'visit']],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
       },
     },
     {

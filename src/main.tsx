@@ -43,6 +43,9 @@ import {
   type Kind,
 } from './model'
 import { PlaceInfo } from './PlaceInfo'
+import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
+import { acceptsMark, type MarkFilter } from './marks'
+import { useMarks } from './useMarks'
 import { TeamGate, ProfileMenu } from './team'
 import { copy, amount, type Lang } from './i18n'
 
@@ -71,6 +74,9 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
   const [hover, setHover] = useState<string>()
   const [query, search] = useState('')
   const [kinds, setKinds] = useState<Kind[]>([])
+  const [markFilter, setMarkFilter] = useState<MarkFilter | ''>('')
+  const marks = useMarks(data.places)
+  const summary = marks?.summary
   const [filters, setFilters] = useState(false)
   const [list, setList] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -102,18 +108,26 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
             (!current.group || current.group.includes(p.id)) &&
             tree.contains(key, p) &&
             (!kinds.length || kinds.includes(p.kind)) &&
+            acceptsMark(summary?.byPlace.get(p.id), markFilter) &&
             matches(p, query),
         )
         .sort((a, b) => a.name.localeCompare(b.name, 'fi')),
-    [data, query, key, kinds, tree, current.group],
+    [data, query, key, kinds, tree, current.group, summary, markFilter],
   )
-  const overview = !key && !current.group && !query && !list && !kinds.length
+  const overview = !key && !current.group && !query && !list && !kinds.length && !markFilter
   const showAreas =
-    !!key && !current.group && !query && !list && !kinds.length && childrenAreas.length > 0
+    !!key &&
+    !current.group &&
+    !query &&
+    !list &&
+    !kinds.length &&
+    !markFilter &&
+    childrenAreas.length > 0
 
   function clear() {
     search('')
     setKinds([])
+    setMarkFilter('')
     setFilters(false)
     setList(false)
   }
@@ -146,7 +160,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
   }
   function back() {
     resetView()
-    if (!place && !current.group && (query || kinds.length || list)) {
+    if (!place && !current.group && (query || kinds.length || list || markFilter)) {
       clear()
       return
     }
@@ -170,6 +184,8 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           selected,
           place,
           preview,
+          summary,
+          friendName: marks?.friend?.nickname,
           places,
           hover,
           home,
@@ -237,6 +253,12 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           <span />
           {expanded ? <ChevronDown /> : <ChevronUp />}
         </button>
+        {marks?.loadError && (
+          <div role="alert" className="mark-warning">
+            {t.markError}
+            <button onClick={() => void marks.load()}>{t.retry}</button>
+          </div>
+        )}
         {!place && !current.group && (
           <>
             <div className="searchbox">
@@ -258,7 +280,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                 </button>
               )}
               <button
-                className={filters || kinds.length ? 'active' : ''}
+                className={filters || kinds.length || markFilter ? 'active' : ''}
                 aria-expanded={filters}
                 title={t.filters}
                 onClick={() => {
@@ -269,6 +291,16 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                 <SlidersHorizontal />
               </button>
             </div>
+            {marks && (filters || markFilter) && (
+              <MarkFilters
+                lang={lang}
+                filter={markFilter}
+                setFilter={(value) => {
+                  setMarkFilter(value)
+                  scroll.current?.scrollTo(0, 0)
+                }}
+              />
+            )}
             {filters && (
               <div className="chips">
                 {(Object.keys(icons) as Kind[]).map((k) => (
@@ -319,6 +351,19 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
             ))}
           </nav>
         )}
+        {overview && summary && (
+          <div className="team-progress" role="status">
+            <span>
+              {t.progress}{' '}
+              <b>
+                {summary.count}/{data.places.length}
+              </b>
+            </span>
+            <span>
+              {t.opened} <b>{summary.opened.size}</b>
+            </span>
+          </div>
+        )}
         <div ref={scroll} className={'rows' + (overview ? ' cities' : '')}>
           {overview ? (
             cities.map((c) => {
@@ -347,6 +392,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
             })
           ) : place ? (
             <div className="detail">
+              {marks && <PlaceMarks marks={marks} lang={lang} place={place} />}
               <PlaceInfo
                 key={place.id}
                 place={place}
@@ -362,9 +408,9 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                 }}
               >
                 {preview ? <EyeOff /> : <Eye />}
-                {preview ? t.original : t.preview}
+                {marks ? (preview ? t.closeDistrict : t.district) : preview ? t.original : t.preview}
               </button>
-              <small>{t.notice}</small>
+              {!marks && <small>{t.notice}</small>}
             </div>
           ) : (
             <>
@@ -401,6 +447,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
               <h2>{amount(places.length, lang)}</h2>
               {places.map((p) => {
                 const Icon = icons[p.kind]
+                const info = summary?.byPlace.get(p.id)
                 return (
                   <button key={p.id} className="row" onClick={() => navigate({ place: p.id })}>
                     <Icon className={p.kind} />
@@ -411,14 +458,20 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                         {tree.shapes.get(p.area)?.properties.name}
                       </small>
                     </span>
-                    <ChevronRight />
+                    {info ? (
+                      <VisitBadge info={info} lang={lang} friend={marks?.friend?.nickname} />
+                    ) : (
+                      <ChevronRight />
+                    )}
                   </button>
                 )
               })}
               {!places.length && (
                 <div className="empty">
                   {t.empty}
-                  {(query || kinds.length > 0) && <button onClick={clear}>{t.reset}</button>}
+                  {(query || kinds.length > 0 || markFilter) && (
+                    <button onClick={clear}>{t.reset}</button>
+                  )}
                 </div>
               )}
             </>

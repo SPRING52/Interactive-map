@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { areaAt, areaPainter } from '../src/mapAreas'
+import { acceptsMark, summarize } from '../src/marks'
+import { points } from '../src/style'
 import { readFileSync } from 'node:fs'
 import { booleanPointInPolygon } from '@turf/boolean-point-in-polygon'
 import { cities, hierarchy, matches, type Data } from '../src/model'
@@ -11,6 +13,51 @@ const { shapes, below, path, contains } = hierarchy(data)
 const areas: Data['areas']['features'] = JSON.parse(readFileSync('data/municipal.json', 'utf8')).features
 const originals = new Map(areas.map((a) => [a.properties.id, a]))
 const oodi = data.places.find((p) => p.id === 51342)!
+describe('Team visits', () => {
+  const me = { id: 'a', color: '#1244de', nickname: 'A', avatar: 'bike' as const }
+  const friend = { ...me, id: 'b', color: '#117744' }
+  const mine = {
+    user_id: me.id,
+    place_id: oodi.id,
+    visited: true,
+    favorite: false,
+    wanted: true,
+    revision: 1,
+  }
+  const theirs = { ...mine, user_id: friend.id, wanted: false, favorite: true }
+  it('switches perspective while keeping the visitor color and shared filters', () => {
+    const view = (rows: (typeof mine)[], a = me, b = friend) =>
+      summarize([oodi], rows, a, b).byPlace.get(oodi.id)!
+    expect(view([]).state).toBe('nobody')
+    expect(view([mine])).toMatchObject({ state: 'mine', color: me.color })
+    const reversed = view([mine], friend, me)
+    expect(reversed).toMatchObject({ state: 'friend', color: me.color })
+    expect(acceptsMark(reversed, 'missingMe')).toBe(true)
+    expect(acceptsMark(reversed, 'missingFriend')).toBe(false)
+    const both = view([mine, theirs])
+    for (const f of ['favorite', 'wanted', 'both'] as const) expect(acceptsMark(both, f)).toBe(true)
+    expect(points([oodi]).features[0].properties).not.toHaveProperty('visit')
+    expect(points([oodi], new Map([[oodi.id, both]])).features[0].properties.visit).toBe('both')
+  })
+  it('counts unique places and closes a district only after its last visit is undone', () => {
+    const extra = { ...theirs, place_id: 20444 }
+    const team = (...rows: (typeof mine)[]) => summarize(data.places, rows, me, friend)
+    expect(team(mine, theirs, extra)).toMatchObject({ count: 2, opened: new Set([oodi.area]) })
+    const undo = { ...mine, visited: false }
+    expect(team(undo, extra)).toMatchObject({ count: 1, opened: new Set([oodi.area]) })
+    expect(team(undo, { ...extra, visited: false })).toMatchObject({ count: 0, opened: new Set() })
+    const map = { setFeatureState: vi.fn(), removeFeatureState: vi.fn() }
+    const paint = areaPainter(map, data.areas)
+    paint(oodi.area, [], false, undefined, team(mine).opened)
+    paint(undefined, [], true, undefined, team(mine).opened)
+    expect(map.setFeatureState).toHaveBeenLastCalledWith(
+      { source: 'areas', id: oodi.area },
+      expect.objectContaining({ selected: false, opened: true }),
+    )
+    paint(undefined, [], true, undefined, team(undo).opened)
+    expect(map.removeFeatureState).toHaveBeenCalledWith({ source: 'areas', id: oodi.area })
+  })
+})
 describe('Seutukartta', () => {
   it('keeps unique hierarchical keys and city totals', () => {
     expect(areas.length).toBe(data.areas.features.length)

@@ -5,6 +5,8 @@ import { Compass, Layers, Minus, Plus, Scan } from 'lucide-react'
 import { cities, type Area, type Data, type Place, type Shape, type View, type XY } from './model'
 import { points, style } from './style'
 import { areaAt, areaPainter } from './mapAreas'
+import { visitIcon } from './visitIcon'
+import type { summarize } from './marks'
 import { copy, type Lang } from './i18n'
 
 setWorkerUrl(worker)
@@ -15,6 +17,8 @@ type Props = {
   selected?: Shape
   place?: Place
   preview: boolean
+  summary?: ReturnType<typeof summarize>
+  friendName?: string
   places: Place[]
   childrenAreas: Shape[]
   hover?: string
@@ -219,7 +223,8 @@ export function RegionMap(props: Props) {
       props.hover ?? props.selected?.properties.id,
       props.childrenAreas,
       props.overview,
-      props.preview ? props.place?.area : undefined,
+      props.preview && !props.summary ? props.place?.area : undefined,
+      props.summary?.opened,
     )
   }, [
     map,
@@ -230,7 +235,18 @@ export function RegionMap(props: Props) {
     props.preview,
     props.overview,
     props.childrenAreas,
+    props.summary,
   ])
+  useEffect(() => {
+    if (!map || !version || !props.summary || !map.getSource('places')) return
+    for (const state of ['mine', 'friend', 'both'] as const) {
+      const canvas = visitIcon(state, props.friendName)
+      const image = canvas.getContext('2d')!.getImageData(0, 0, 48, 48)
+      const name = 'visit-' + state
+      if (map.hasImage(name)) map.updateImage(name, image)
+      else map.addImage(name, image, { pixelRatio: 2 })
+    }
+  }, [map, version, props.friendName, !!props.summary])
   useEffect(() => {
     if (!map || !version) return
     const source = map.getSource<GeoJSONSource>('places')
@@ -241,7 +257,7 @@ export function RegionMap(props: Props) {
     container.setAttribute('aria-busy', 'true')
     delete container.dataset.pinCount
     void source
-      .setData(points(entries))
+      .setData(points(entries, props.summary?.byPlace))
       .then(() => {
         if (!active) return
         const ready = () => {
@@ -258,17 +274,23 @@ export function RegionMap(props: Props) {
     return () => {
       active = false
     }
-  }, [map, version, props.overview, props.places, props.place])
+  }, [map, version, props.overview, props.places, props.place, props.summary])
   useEffect(() => {
     if (!map) return
     const id = requestAnimationFrame(() => frame(map, latest.current, true))
     return () => cancelAnimationFrame(id)
   }, [map, props.selected, props.place, props.home, props.preview, props.hidden])
+  const selectedMark = props.place && props.summary?.byPlace.get(props.place.id)
   useEffect(() => {
     if (!map) return
     if (props.place) {
       const el = document.createElement('div')
       el.className = 'selected-pin'
+      if (selectedMark) {
+        el.dataset.visit = selectedMark.state
+        el.style.setProperty('--pin', selectedMark.color)
+        el.append(visitIcon(selectedMark.state, props.friendName))
+      }
       const pin = new Marker({ element: el, anchor: 'bottom' }).setLngLat(props.place.xy).addTo(map)
       return () => {
         pin.remove()
@@ -285,7 +307,7 @@ export function RegionMap(props: Props) {
       return new Marker({ element: el, anchor: 'bottom' }).setLngLat(c.xy).addTo(map)
     })
     return () => marks.forEach((m) => m.remove())
-  }, [map, props.overview, props.place])
+  }, [map, props.overview, props.place, selectedMark?.state, selectedMark?.color, props.friendName])
 
   return (
     <>

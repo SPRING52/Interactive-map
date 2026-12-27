@@ -20,7 +20,7 @@ const avatars = {
   trees: Trees,
   ship: Ship,
 }
-type Profile = { id: string; nickname: string; color: string; avatar: keyof typeof avatars }
+export type Profile = { id: string; nickname: string; color: string; avatar: keyof typeof avatars }
 type Team = {
   db: SupabaseClient
   me: Profile
@@ -29,6 +29,7 @@ type Team = {
   logout: () => void
 }
 const context = createContext<Team | null>(null)
+export const useTeam = () => useContext(context)
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)

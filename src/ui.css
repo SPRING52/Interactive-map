@@ -886,3 +886,154 @@ article p {
     --sheet: 53dvh;
   }
 }
+.team-progress {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dim);
+  margin: 0 0 8px;
+}
+.team-progress b {
+  color: var(--ink);
+  font-weight: 850;
+}
+.mark-filter select {
+  width: 100%;
+  border: 1px solid var(--line);
+  padding: 9px 10px;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 11px;
+  margin-top: 8px;
+  font: inherit;
+  font-size: 14px;
+}
+.place-marks {
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--muted);
+  border-radius: 16px;
+  text-align: left;
+}
+.visit-state {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.visit-state small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.visit-state .visit-badge,
+.row .visit-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: white;
+  font-weight: 850;
+  background: var(--visit);
+  box-shadow: inset 0 0 0 1px #18283a33;
+  text-shadow: 0 1px 3px #15223a;
+}
+.visit-state .visit-badge svg,
+.row .visit-badge svg {
+  color: white;
+  width: 18px;
+  filter: drop-shadow(0 1px 1px #172239aa);
+}
+.visit-badge svg.lucide-circle {
+  color: #697488;
+  filter: none;
+}
+.mark-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.mark-buttons button,
+.mark-warning button {
+  margin: 0;
+  padding: 6px;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  gap: 5px;
+}
+.mark-buttons button:first-child {
+  grid-column: 1/-1;
+  background: #155ab8;
+  color: white;
+  font-size: 15px;
+}
+.mark-buttons button[aria-pressed='true'] {
+  background: #19604f;
+  color: white;
+}
+.mark-buttons button:not(:first-child)[aria-pressed='true'] {
+  background: #4f418e;
+}
+.mark-buttons button:hover {
+  border-color: var(--ink);
+}
+.mark-buttons button small {
+  color: inherit;
+  font-size: 11px;
+}
+.mark-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.mark-warning button {
+  padding-inline: 10px;
+}
+.selected-pin[data-visit]:before {
+  background: var(--pin);
+}
+.selected-pin[data-visit='nobody']:before {
+  border-color: #52617a;
+}
+.selected-pin[data-visit]:after {
+  display: none;
+}
+.selected-pin canvas {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 28px;
+  height: 28px;
+}
+@media (max-width: 760px) {
+  .place-marks {
+    padding: 9px;
+    margin-bottom: 8px;
+  }
+  .team-progress {
+    margin-bottom: 4px;
+  }
+  main[data-expanded='false']:has(.team-progress) {
+    --sheet: min(48dvh, 365px);
+  }
+  .chips {
+    max-height: 18dvh;
+    overflow: auto;
+  }
+}
+@media (max-height: 630px) {
+  .chips {
+    max-height: 17dvh;
+    overflow: auto;
+  }
+}

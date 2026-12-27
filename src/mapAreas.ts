@@ -19,13 +19,20 @@ type Highlight = { selected?: boolean; interior?: boolean; opened?: boolean }
 // A style reload creates a new source, so its paint state starts empty.
 export function areaPainter(map: Pick<GLMap, 'setFeatureState' | 'removeFeatureState'>, areas: Areas) {
   let previous = new Map<string, Highlight>()
-  return (selected: string | undefined, children: Shape[], overview: boolean, opened?: string) => {
+  return (
+    selected: string | undefined,
+    children: Shape[],
+    overview: boolean,
+    opened?: string,
+    visited?: ReadonlySet<string>,
+  ) => {
     const next = new Map<string, Highlight>()
     function mark(id: string, key: keyof Highlight) {
       next.set(id, { ...next.get(id), [key]: true })
     }
     if (selected) mark(selected, 'selected')
     if (opened) mark(opened, 'opened')
+    visited?.forEach((id) => mark(id, 'opened'))
     if (!overview) {
       for (const f of children) mark(f.properties.id, 'interior')
     } else if (selected) {

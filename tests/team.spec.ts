@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import type { Mark } from '../src/marks'
 
 async function setSession(page: Page, id: string) {
   await page.evaluate(
@@ -34,6 +35,7 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await page.routeWebSocket('wss://helsinki-test.supabase.co/**', () => {})
   await page.route('https://helsinki-test.supabase.co/**', async (route) => {
     const req = route.request()
+    if (req.url().includes('/rest/v1/place_marks')) return route.fulfill({ json: [] })
     if (req.url().includes('/auth/v1/settings')) return route.fulfill({ json: { external: { google } } })
     if (req.url().includes('/rest/v1/profiles')) {
       if (req.method() === 'PATCH') {
@@ -52,7 +54,7 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await expect(page.locator('.gate .brand')).toHaveText('To Go')
   await expect(page.locator('.map')).toHaveCount(0)
   await page.getByText('Войти через Google').click()
-  await expect(page.getByRole('status')).toContainText('Приватный вход ещё не настроен')
+  await expect(page.locator('.gate').getByRole('status')).toContainText('Приватный вход ещё не настроен')
   google = true
   await page.getByText('Повторить').click()
   await page.waitForURL('https://helsinki-test.supabase.co/auth/v1/authorize**')
@@ -108,6 +110,9 @@ test('a late join and profile edits sync across sessions, revoked access closes 
   const profiles = [first]
   let revoked = false
   const listeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
+  const markListeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
+  const records: Mark[] = []
+  let rejectNext = true
   async function connect(client: Page, profile: typeof first) {
     // Simulate the Phoenix v2 wire protocol, leaving the SDK subscription and handlers in place.
     await client.routeWebSocket('wss://helsinki-test.supabase.co/**', (ws) => {
@@ -120,23 +125,60 @@ test('a late join and profile edits sync across sessions, revoked access closes 
             (filter: { event: string }, index: number) => ({ ...filter, id: index + 1 }),
           )
           send('phx_reply', { status: 'ok', response: { postgres_changes: filters } }, ref)
-          listeners.set(client, (type) => {
+          const table = filters[0].table
+          const subscribers = table === 'profiles' ? listeners : markListeners
+          subscribers.set(client, (type) => {
             const ids = filters
               .filter((f: { event: string }) => f.event === type)
               .map((f: { id: number }) => f.id)
             send('postgres_changes', {
               ids,
-              data: { type, schema: 'public', table: 'profiles', columns: [], record: {} },
+              data: { type, schema: 'public', table, columns: [], record: {} },
             })
           })
         } else if (event === 'heartbeat' || event === 'phx_leave') {
-          if (event === 'phx_leave') listeners.delete(client)
+          if (event === 'phx_leave')
+            (topic.endsWith('team-marks') ? markListeners : listeners).delete(client)
           send('phx_reply', { status: 'ok', response: {} }, ref)
         }
       })
     })
     await client.route('https://helsinki-test.supabase.co/**', async (route) => {
       const request = route.request()
+      if (request.url().includes('/rest/v1/place_marks')) {
+        if (request.method() === 'GET')
+          return route.fulfill({ json: revoked && profile === first ? [] : records })
+        const body = request.postDataJSON()
+        expect(body).not.toHaveProperty('user_id')
+        if (rejectNext) {
+          rejectNext = false
+          return route.fulfill({ status: 409, json: { message: 'conflict' } })
+        }
+        let row = records.find((r) => r.user_id === profile.id)
+        const insert = request.method() === 'POST'
+        if (insert) {
+          expect(body.place_id).toBe(51342)
+          expect(row).toBeUndefined()
+          row = {
+            user_id: profile.id,
+            place_id: 51342,
+            visited: false,
+            wanted: false,
+            favorite: false,
+            revision: 0,
+          }
+          records.push(row)
+        } else {
+          const params = new URL(request.url()).searchParams
+          expect(params.get('user_id')).toBe('eq.' + profile.id)
+          expect(params.get('place_id')).toBe('eq.51342')
+          expect(params.get('revision')).toBe('eq.' + row!.revision)
+        }
+        Object.assign(row!, body, { revision: row!.revision + 1 })
+        await route.fulfill({ json: row })
+        for (const notify of markListeners.values()) notify(insert ? 'INSERT' : 'UPDATE')
+        return
+      }
       if (!request.url().includes('/rest/v1/profiles')) return route.fulfill({ status: 403 })
       if (revoked && profile === first) return route.fulfill({ json: [] })
       if (request.method() === 'PATCH') {
@@ -151,6 +193,7 @@ test('a late join and profile edits sync across sessions, revoked access closes 
     await client.goto('/')
     await setSession(client, profile.id)
     await expect.poll(() => listeners.has(client)).toBe(true)
+    await expect.poll(() => markListeners.has(client)).toBe(true)
     const button = client.getByTitle('Профиль')
     if (client === page ? touch : !touch) await button.tap()
     else await button.click()
@@ -172,10 +215,56 @@ test('a late join and profile edits sync across sessions, revoked access closes 
     await expect(page.locator('.member').last()).toContainText('Sisu')
     await expect(page.getByLabel('Никнейм')).toHaveValue('Unsaved')
     await page.getByTitle('Закрыть').first().click()
-    await page.locator('select').selectOption('don')
+    async function press(client: Page, name: string) {
+      const el = client.getByRole('button', { name, exact: true })
+      if (client === page ? touch : !touch) await el.tap()
+      else await el.click()
+    }
+    async function openOodi(client: Page) {
+      await client.getByRole('searchbox').fill('Oodi')
+      await client.locator('.rows .row').filter({ hasText: 'Keskustakirjasto Oodi' }).first().click()
+    }
+    const state = (client: Page, name: string) =>
+      expect(client.locator('.selected-pin')).toHaveAttribute('data-visit', name)
+    await openOodi(page)
+    await openOodi(friend)
+    await state(page, 'nobody')
+    await press(page, 'Отметить визит')
+    await expect(page.getByRole('alert')).toContainText('Сохранение не подтверждено')
+    await press(page, 'Повторить')
+    await state(page, 'mine')
+    await state(friend, 'friend')
+    await press(friend, 'Отметить визит')
+    await state(page, 'both')
+    await state(friend, 'both')
+    await page.screenshot({ path: '.cache/marks-' + info.project.name + '.png' })
+    await press(page, 'Любимые')
+    await expect(friend.getByRole('button', { name: 'Любимые' })).toContainText('Aurora')
+    await press(friend, 'Хотим посетить')
+    await expect(page.getByRole('button', { name: 'Хотим посетить' })).toContainText('Sisu')
+    await press(page, 'Отменить мой визит')
+    await state(page, 'friend')
+    await state(friend, 'mine')
+    await page.reload()
+    await expect(page.locator('.team-progress')).toContainText('1/169')
+    await page.getByTitle('Категории').click()
+    const filter = page.getByLabel('Визиты и списки', { exact: true })
+    await filter.selectOption('wanted')
+    await expect(page.locator('.rows .row')).toHaveCount(1)
+    await filter.selectOption('favorite')
+    await expect(page.locator('.rows .row')).toContainText('Keskustakirjasto Oodi')
+    await filter.selectOption('friend')
+    await expect(page.locator('.map')).toHaveAttribute('data-pin-count', '1', { timeout: 15000 })
+    await press(friend, 'Отменить мой визит')
+    await expect(page.locator('.rows .row')).toHaveCount(0)
+    await filter.selectOption('')
+    await expect(page.locator('.team-progress')).toContainText('0/169')
+    await page.locator('.language select').selectOption('don')
     revoked = true
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.getByRole('status')).toContainText('Не вдалося підтвердити доступ')
+    await expect(page.locator('.gate').getByRole('status')).toContainText(
+      'Не вдалося підтвердити доступ',
+    )
     await expect(page.locator('.map, .member')).toHaveCount(0)
     await expect(friend.locator('.map')).toBeVisible()
   } finally {
@@ -199,6 +288,7 @@ test('switching accounts discards private state before revalidation and an idle 
     release = resolve
   })
   await page.route('https://helsinki-test.supabase.co/**', async (route) => {
+    if (route.request().url().includes('/rest/v1/place_marks')) return route.fulfill({ json: [] })
     if (!route.request().url().includes('/rest/v1/profiles')) return route.fulfill({ status: 403 })
     if (blocked) await pending
     return route.fulfill({ json: revoked ? [] : profiles })
@@ -220,7 +310,7 @@ test('switching accounts discards private state before revalidation and an idle 
       channel.postMessage({ event: 'SIGNED_IN', session })
       channel.close()
     })
-    await expect(page.getByRole('status')).toContainText('Проверяем доступ')
+    await expect(page.locator('.gate').getByRole('status')).toContainText('Проверяем доступ')
     await expect(page.locator('.map, .member, .team')).toHaveCount(0)
   } finally {
     blocked = false
@@ -230,6 +320,6 @@ test('switching accounts discards private state before revalidation and an idle 
   await expect(page.getByLabel('Никнейм')).toHaveValue('Otso')
   revoked = true
   await page.clock.fastForward(61000)
-  await expect(page.getByRole('status')).toContainText('Не удалось подтвердить доступ')
+  await expect(page.locator('.gate').getByRole('status')).toContainText('Не удалось подтвердить доступ')
   await expect(page.locator('.map, .member, .team')).toHaveCount(0)
 })
