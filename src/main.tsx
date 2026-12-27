@@ -52,8 +52,20 @@ const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches
 const savedLang = localStorage.getItem('lang')
 const language: Lang = savedLang === 'don' || savedLang === 'uk' ? savedLang : 'ru'
 
-function App({ data }: { data: Data }) {
+function MapSession({ data }: { data: Data }) {
   const [lang, setLang] = useState<Lang>(language)
+  useEffect(() => {
+    document.documentElement.lang = lang === 'don' ? 'uk' : lang
+    localStorage.setItem('lang', lang)
+  }, [lang])
+  return (
+    <TeamGate lang={lang}>
+      <App data={data} lang={lang} setLang={setLang} />
+    </TeamGate>
+  )
+}
+
+function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: Lang) => void }) {
   const [dark, setDark] = useState(savedTheme ? savedTheme === 'dark' : prefersDark)
   const [history, setHistory] = useState<View[]>([{}])
   const [hover, setHover] = useState<string>()
@@ -140,10 +152,6 @@ function App({ data }: { data: Data }) {
     }
     setHistory((h) => (h.length > 1 ? h.slice(0, -1) : h))
   }
-  useEffect(() => {
-    document.documentElement.lang = lang === 'don' ? 'uk' : lang
-    localStorage.setItem('lang', lang)
-  }, [lang])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) hidden ? hide(false) : back()
@@ -497,13 +505,7 @@ Promise.all(
     return r.json()
   }),
 )
-  .then(([areas, places]) =>
-    root.render(
-      <TeamGate lang={language}>
-        <App data={{ areas, places }} />
-      </TeamGate>,
-    ),
-  )
+  .then(([areas, places]) => root.render(<MapSession data={{ areas, places }} />))
   .catch(() =>
     root.render(
       <div className="loading">

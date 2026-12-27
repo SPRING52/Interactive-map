@@ -1,13 +1,8 @@
 export function Brand() {
   return (
     <div className="brand">
-      <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
-        <rect x="1" y="1" width="46" height="46" rx="15" fill="#ff613b" />
-        <path d="M10 36 18 13h7l-3 9h6l3-9h7l-8 23h-7l3-9h-6l-3 9z" fill="#fff" />
-      </svg>
-      <div>
-        HELSINKI<small>UNLOCKED</small>
-      </div>
+      <img src="/to-go.svg" width="46" height="46" alt="" />
+      <span>To Go</span>
     </div>
   )
 }

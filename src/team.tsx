@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Bike, Compass, Mountain, Ship, Star, Trees, X } from 'lucide-react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Brand } from './Art'
@@ -34,13 +42,10 @@ const configured =
 export function TeamGate({ lang, children }: { lang: Lang; children: ReactNode }) {
   const [db, setDb] = useState<SupabaseClient>()
   const [user, setUser] = useState<string>()
-  const [profiles, setProfiles] = useState<Profile[]>([])
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [unavailable, setUnavailable] = useState(false)
-  const [revision, refresh] = useState(0)
   const t = copy[lang]
-  const me = profiles.find((p) => p.id === user)
   useEffect(() => {
     if (!configured) return
     let active = true
@@ -60,45 +65,11 @@ export function TeamGate({ lang, children }: { lang: Lang; children: ReactNode }
     if (!db) return
     const { data } = db.auth.onAuthStateChange((event, session) => {
       setUser(session?.user.id)
-      if (!session) {
-        setProfiles([])
-        setLoading(false)
-      }
+      if (!session) setLoading(false)
       if (event === 'SIGNED_OUT') setError(false)
     })
     return () => data.subscription.unsubscribe()
   }, [db])
-  useEffect(() => {
-    if (!db || !user) return
-    let active = true
-    let next = 0
-    async function load() {
-      const request = ++next
-      const { data, error } = await db!.from('profiles').select('id,nickname,avatar,color').order('id')
-      if (!active || request !== next) return
-      const valid = !error && data?.some((p) => p.id === user)
-      setError(!valid)
-      setLoading(false)
-      setProfiles(valid ? (data as Profile[]) : [])
-    }
-    void load()
-    const channel = db.channel('team-profiles')
-    for (const event of ['INSERT', 'UPDATE'] as const) {
-      channel.on('postgres_changes', { event, schema: 'public', table: 'profiles' }, () => void load())
-    }
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') void load()
-    })
-    const onFocus = () => void load()
-    window.addEventListener('focus', onFocus)
-    window.addEventListener('online', onFocus)
-    return () => {
-      active = false
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener('online', onFocus)
-      void db.removeChannel(channel)
-    }
-  }, [db, user, revision])
   async function login() {
     if (!db) return
     setError(false)
@@ -130,19 +101,23 @@ export function TeamGate({ lang, children }: { lang: Lang; children: ReactNode }
     }
   }
   async function logout() {
-    setProfiles([])
+    setLoading(true)
     setUser(undefined)
-    if (db) {
-      const { error } = await db.auth.signOut({ scope: 'local' })
-      if (error) setError(true)
+    try {
+      const result = await db?.auth.signOut({ scope: 'local' })
+      if (result?.error) setError(true)
+    } catch {
+      setError(true)
+    } finally {
+      setLoading(false)
     }
   }
   if (preview) return children
-  if (db && me)
+  if (db && user)
     return (
-      <context.Provider value={{ db, me, profiles, refresh: () => refresh((r) => r + 1), logout }}>
+      <TeamSession key={user} db={db} user={user} lang={lang} logout={logout}>
         {children}
-      </context.Provider>
+      </TeamSession>
     )
   return (
     <main className="loading">
@@ -150,10 +125,91 @@ export function TeamGate({ lang, children }: { lang: Lang; children: ReactNode }
         <Brand />
         <p role="status">{!configured || unavailable ? t.config : error ? t.denied : t.private}</p>
         {configured && !loading && (
-          <button className="primary" onClick={user ? logout : db ? login : () => location.reload()}>
-            {user ? t.exit : db && !unavailable ? t.login : t.retry}
+          <button className="primary" onClick={db ? login : () => location.reload()}>
+            {db && !unavailable ? t.login : t.retry}
           </button>
         )}
+      </section>
+    </main>
+  )
+}
+
+// A change of account unmounts the entire private tree before checking the new membership.
+function TeamSession({
+  db,
+  user,
+  lang,
+  logout,
+  children,
+}: Pick<Team, 'db' | 'logout'> & {
+  user: string
+  lang: Lang
+  children: ReactNode
+}) {
+  const [profiles, setProfiles] = useState<Profile[]>()
+  const request = useRef<AbortController | null>(null)
+  const t = copy[lang]
+  const me = profiles?.find((p) => p.id === user)
+  const refresh = useCallback(async () => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { data, error } = await db
+      .from('profiles')
+      .select('id,nickname,avatar,color')
+      .order('id')
+      .abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+    if (controller.signal.aborted) return
+    request.current = null
+    setProfiles(!error && data?.some((p) => p.id === user) ? (data as Profile[]) : [])
+  }, [db, user])
+  useEffect(() => {
+    void refresh()
+    const channel = db.channel('team-profiles')
+    for (const event of ['INSERT', 'UPDATE'] as const) {
+      channel.on('postgres_changes', { event, schema: 'public', table: 'profiles' }, refresh)
+    }
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') void refresh()
+    })
+    // Revoking an invitation does not generate an event on public.profiles.
+    const checkVisible = () => {
+      if (!document.hidden && !request.current) void refresh()
+    }
+    const timer = window.setInterval(checkVisible, 60000)
+    document.addEventListener('visibilitychange', checkVisible)
+    window.addEventListener('focus', checkVisible)
+    window.addEventListener('online', refresh)
+    return () => {
+      request.current?.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', checkVisible)
+      window.removeEventListener('focus', checkVisible)
+      window.removeEventListener('online', refresh)
+      void db.removeChannel(channel)
+    }
+  }, [db, refresh])
+  if (me && profiles)
+    return <context.Provider value={{ db, me, profiles, refresh, logout }}>{children}</context.Provider>
+  return (
+    <main className="loading">
+      <section className="gate">
+        <Brand />
+        <p role="status">{profiles ? t.denied : t.checking}</p>
+        {profiles && (
+          <button
+            className="primary"
+            onClick={() => {
+              setProfiles(undefined)
+              void refresh()
+            }}
+          >
+            {t.retry}
+          </button>
+        )}
+        <button className="logout" onClick={logout}>
+          {t.exit}
+        </button>
       </section>
     </main>
   )
@@ -214,9 +270,11 @@ export function ProfileMenu({ lang }: { lang: Lang }) {
         {profiles.map((p) => (
           <p className="member" key={p.id}>
             <Badge profile={p} />
-            {p.nickname}
+            <span>{p.nickname}</span>
+            {p.id === me.id && <small>{t.you}</small>}
           </p>
         ))}
+        {profiles.length === 1 && <p className="solo">{t.solo}</p>}
         {draft && (
           <form
             onSubmit={(e) => {
@@ -255,7 +313,7 @@ export function ProfileMenu({ lang }: { lang: Lang }) {
                 </button>
               ))}
             </fieldset>
-            {failed && <p role="alert">{t.denied}</p>}
+            {failed && <p role="alert">{t.saveFailed}</p>}
             <button className="primary" disabled={busy || !draft.nickname.trim()}>
               {t.save}
             </button>

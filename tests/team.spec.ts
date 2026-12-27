@@ -1,4 +1,22 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
+
+async function setSession(page: Page, id: string) {
+  await page.evaluate(
+    (id) =>
+      localStorage.setItem(
+        'sb-helsinki-test-auth-token',
+        JSON.stringify({
+          access_token: 'fixture-' + id,
+          refresh_token: 'fixture',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id },
+        }),
+      ),
+    id,
+  )
+  await page.reload()
+}
+
 test('private mode gates the map, loads the team and clears it on exit', async ({ page }, info) => {
   // No external login, real emails or database credentials. Only the browser contract is simulated.
   const touch = info.project.name === 'touch'
@@ -30,6 +48,8 @@ test('private mode gates the map, loads the team and clears it on exit', async (
     return route.fulfill({ status: 403, json: { message: 'Blocked by test' } })
   })
   await page.goto('/')
+  await expect(page).toHaveTitle('To Go')
+  await expect(page.locator('.gate .brand')).toHaveText('To Go')
   await expect(page.locator('.map')).toHaveCount(0)
   await page.getByText('Войти через Google').click()
   await expect(page.getByRole('status')).toContainText('Приватный вход ещё не настроен')
@@ -38,24 +58,25 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await page.waitForURL('https://helsinki-test.supabase.co/auth/v1/authorize**')
   expect(new URL(page.url()).searchParams.get('provider')).toBe('google')
   await page.goto('/')
-  await page.evaluate(() =>
-    localStorage.setItem(
-      'sb-helsinki-test-auth-token',
-      JSON.stringify({
-        access_token: 'fixture',
-        refresh_token: 'fixture',
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
-        user: { id: 'first' },
-      }),
-    ),
-  )
-  await page.reload()
+  await setSession(page, 'first')
   await expect(page.getByText(/Не удалось подтвердить доступ/)).toBeVisible()
   await expect(page.locator('.map')).toHaveCount(0)
   invited = true
-  await page.reload()
+  await page.getByText('Повторить').click()
+  await expect(page.locator('.top .brand span')).toBeVisible()
+  if (touch) await page.setViewportSize({ width: 320, height: 700 })
+  expect(
+    await page.locator('.top').evaluate((top) => {
+      const logo = top.querySelector('.brand')!.getBoundingClientRect()
+      const settings = top.querySelector('.settings')!.getBoundingClientRect()
+      return logo.right < settings.left && settings.right <= innerWidth
+    }),
+  ).toBe(true)
   await press('Профиль')
   await expect(page.getByRole('dialog')).toContainText('Otso')
+  expect(
+    await page.locator('.team').evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth),
+  ).toBe(true)
   await page.getByLabel('Никнейм').fill('Sisu')
   await page.getByRole('button', { name: 'Сохранить' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -65,4 +86,150 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await expect(page.getByText('Войти через Google')).toBeVisible()
   await expect(page.locator('.map')).toHaveCount(0)
   await expect(page.getByText('Sisu')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Войти через Google')).toBeVisible()
+  await expect(page.locator('.map')).toHaveCount(0)
+})
+
+test('a late join and profile edits sync across sessions, revoked access closes the map', async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  const touch = info.project.name === 'touch'
+  const friend = await browser.newPage({
+    baseURL,
+    hasTouch: !touch,
+    isMobile: !touch,
+    viewport: touch ? { width: 1366, height: 800 } : { width: 390, height: 844 },
+  })
+  const first = { id: 'first', nickname: 'Aurora', color: '#1274ee', avatar: 'star' }
+  const second = { id: 'second', nickname: 'Otso', color: '#149c78', avatar: 'trees' }
+  const profiles = [first]
+  let revoked = false
+  const listeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
+  async function connect(client: Page, profile: typeof first) {
+    // Simulate the Phoenix v2 wire protocol, leaving the SDK subscription and handlers in place.
+    await client.routeWebSocket('wss://helsinki-test.supabase.co/**', (ws) => {
+      ws.onMessage((raw) => {
+        const [join, ref, topic, event, payload] = JSON.parse(String(raw))
+        const send = (name: string, value: unknown, reply: string | null = null) =>
+          ws.send(JSON.stringify([join, reply, topic, name, value]))
+        if (event === 'phx_join') {
+          const filters = payload.config.postgres_changes.map(
+            (filter: { event: string }, index: number) => ({ ...filter, id: index + 1 }),
+          )
+          send('phx_reply', { status: 'ok', response: { postgres_changes: filters } }, ref)
+          listeners.set(client, (type) => {
+            const ids = filters
+              .filter((f: { event: string }) => f.event === type)
+              .map((f: { id: number }) => f.id)
+            send('postgres_changes', {
+              ids,
+              data: { type, schema: 'public', table: 'profiles', columns: [], record: {} },
+            })
+          })
+        } else if (event === 'heartbeat' || event === 'phx_leave') {
+          if (event === 'phx_leave') listeners.delete(client)
+          send('phx_reply', { status: 'ok', response: {} }, ref)
+        }
+      })
+    })
+    await client.route('https://helsinki-test.supabase.co/**', async (route) => {
+      const request = route.request()
+      if (!request.url().includes('/rest/v1/profiles')) return route.fulfill({ status: 403 })
+      if (revoked && profile === first) return route.fulfill({ json: [] })
+      if (request.method() === 'PATCH') {
+        expect(request.url()).toContain('id=eq.' + profile.id)
+        Object.assign(profile, request.postDataJSON())
+        await route.fulfill({ json: { id: profile.id } })
+        for (const notify of listeners.values()) notify('UPDATE')
+        return
+      }
+      return route.fulfill({ json: profiles })
+    })
+    await client.goto('/')
+    await setSession(client, profile.id)
+    await expect.poll(() => listeners.has(client)).toBe(true)
+    const button = client.getByTitle('Профиль')
+    if (client === page ? touch : !touch) await button.tap()
+    else await button.click()
+    await expect(client.locator('.member').filter({ hasText: 'Вы' })).toContainText(profile.nickname)
+  }
+  try {
+    await connect(page, first)
+    await expect(page.locator('.solo')).toBeVisible()
+    await page.getByLabel('Никнейм').fill('Unsaved')
+    profiles.push(second)
+    listeners.get(page)!('INSERT')
+    await expect(page.locator('.member')).toHaveCount(2)
+    await expect(page.locator('.solo')).toHaveCount(0)
+    await connect(friend, second)
+    await friend.getByLabel('Никнейм').fill('Sisu')
+    const save = friend.getByRole('button', { name: 'Сохранить' })
+    if (touch) await save.click()
+    else await save.tap()
+    await expect(page.locator('.member').last()).toContainText('Sisu')
+    await expect(page.getByLabel('Никнейм')).toHaveValue('Unsaved')
+    await page.getByTitle('Закрыть').first().click()
+    await page.locator('select').selectOption('don')
+    revoked = true
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.getByRole('status')).toContainText('Не вдалося підтвердити доступ')
+    await expect(page.locator('.map, .member')).toHaveCount(0)
+    await expect(friend.locator('.map')).toBeVisible()
+  } finally {
+    await friend.close()
+  }
+})
+
+test('switching accounts discards private state before revalidation and an idle map rechecks access', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.routeWebSocket('wss://helsinki-test.supabase.co/**', () => {})
+  const profiles = [
+    { id: 'first', nickname: 'Aurora', color: '#1274ee', avatar: 'star' },
+    { id: 'second', nickname: 'Otso', color: '#149c78', avatar: 'trees' },
+  ]
+  let blocked = false
+  let revoked = false
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('https://helsinki-test.supabase.co/**', async (route) => {
+    if (!route.request().url().includes('/rest/v1/profiles')) return route.fulfill({ status: 403 })
+    if (blocked) await pending
+    return route.fulfill({ json: revoked ? [] : profiles })
+  })
+  await page.goto('/')
+  await setSession(page, 'first')
+  await page.getByTitle('Профиль').click()
+  await page.getByLabel('Никнейм').fill('Private draft')
+  blocked = true
+  try {
+    // Same event as a sign-in from another tab using the shared Auth storage.
+    await page.evaluate(() => {
+      const key = 'sb-helsinki-test-auth-token'
+      const session = JSON.parse(localStorage.getItem(key)!)
+      session.user.id = 'second'
+      session.access_token = 'fixture-second'
+      localStorage.setItem(key, JSON.stringify(session))
+      const channel = new BroadcastChannel(key)
+      channel.postMessage({ event: 'SIGNED_IN', session })
+      channel.close()
+    })
+    await expect(page.getByRole('status')).toContainText('Проверяем доступ')
+    await expect(page.locator('.map, .member, .team')).toHaveCount(0)
+  } finally {
+    blocked = false
+    release()
+  }
+  await page.getByTitle('Профиль').click()
+  await expect(page.getByLabel('Никнейм')).toHaveValue('Otso')
+  revoked = true
+  await page.clock.fastForward(61000)
+  await expect(page.getByRole('status')).toContainText('Не удалось подтвердить доступ')
+  await expect(page.locator('.map, .member, .team')).toHaveCount(0)
 })

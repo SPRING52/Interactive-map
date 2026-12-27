@@ -36,18 +36,32 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
  `)
     await db.exec(readFileSync('supabase/migrations/20261226144334_private_team.sql', 'utf8'))
     await db.exec(
-      "insert into private.invites(slot,email) values(1,'first@example.test'),(2,'second@example.test')",
+      "insert into private.invites(slot,email) values(1,'first@example.test'),(2,'temporary@example.test')",
     )
     await expect(add(4, 'other@example.test')).rejects.toThrow('Invitation required')
     await expect(add(1, 'first@example.test', 'email')).rejects.toThrow('Invitation required')
     await add(1, 'First@example.test')
+    await db.exec(`
+      insert into auth.identities select id,'google',jsonb_build_object('email',email,'email_verified',true) from auth.users;
+      delete from private.invites where slot=2 and user_id is null;
+    `)
+    const profiles = () => db.query('select nickname from public.profiles')
+    await login(1)
+    expect((await profiles()).rows).toEqual([{ nickname: '#1' }])
+    await db.exec('reset role')
+    await expect(add(4, 'temporary@example.test')).rejects.toThrow('Invitation required')
+    await expect(add(2, 'second@example.test')).rejects.toThrow('Invitation required')
+    await db.exec("insert into private.invites(slot,email) values(2,lower(trim(' Second@example.test ')))")
     await add(2, 'second@example.test')
     await expect(add(4, 'first@example.test')).rejects.toThrow('Invitation required')
     await db.exec(
-      "insert into auth.identities select id,'google',jsonb_build_object('email',email,'email_verified',true) from auth.users",
+      "insert into auth.identities select id,'google',jsonb_build_object('email',email,'email_verified',true) from auth.users where email='second@example.test'",
     )
+    expect((await db.query('select slot,user_id from private.invites order by slot')).rows).toEqual([
+      { slot: 1, user_id: id(1) },
+      { slot: 2, user_id: id(2) },
+    ])
     expect((await db.query('select public from storage.buckets')).rows).toEqual([{ public: false }])
-    const profiles = () => db.query('select nickname from public.profiles')
     const images = () => db.query('select * from storage.objects')
     const upload = (n: number) =>
       db.query("insert into storage.objects values('team-photos',$1)", [id(n) + '/test.jpg'])

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-private/
+To-Go-Pages.zip
 .cache/
 .env*
 !.env.example

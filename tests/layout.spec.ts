@@ -6,6 +6,7 @@ test('keyboard, pointer and touch navigation fit the active city in both themes 
   const touch = info.project.name === 'touch'
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
+  await expect(page).toHaveTitle('To Go')
   await page.waitForFunction(() => performance.getEntriesByName('region-ready').length > 0)
   const map = page.locator('.map')
   for (const [width, height] of touch
@@ -18,6 +19,13 @@ test('keyboard, pointer and touch navigation fit the active city in both themes 
         [620, 820],
       ]) {
     await page.setViewportSize({ width, height })
+    if (height > 630) {
+      await expect(page.locator('.top .brand')).toHaveText('To Go')
+      await expect(page.locator('.top .brand img')).toHaveJSProperty('complete', true)
+      expect(
+        await page.locator('.top .brand img').evaluate((img: HTMLImageElement) => img.naturalWidth),
+      ).toBeGreaterThan(0)
+    }
     for (const lang of ['ru', 'uk', 'don']) {
       await page.locator('select').selectOption(lang)
       for (const name of ['Helsinki', 'Vantaa', 'Espoo', 'Kauniainen']) {
