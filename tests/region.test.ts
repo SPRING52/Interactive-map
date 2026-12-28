@@ -5,7 +5,7 @@ import { points } from '../src/style'
 import { version } from '../src/Art'
 import { readFileSync } from 'node:fs'
 import { booleanPointInPolygon } from '@turf/boolean-point-in-polygon'
-import { cities, hierarchy, matches, type Data } from '../src/model'
+import { cities, locate, similar, hierarchy, matches, type Data } from '../src/model'
 import { amount } from '../src/i18n'
 import { description, photos } from '../src/PlaceInfo'
 const load = (key: string) => JSON.parse(readFileSync('public/data/' + key + '.json', 'utf8'))
@@ -14,6 +14,26 @@ const { shapes, below, path, contains } = hierarchy(data)
 const areas: Data['areas']['features'] = JSON.parse(readFileSync('data/municipal.json', 'utf8')).features
 const originals = new Map(areas.map((a) => [a.properties.id, a]))
 const oodi = data.places.find((p) => p.id === 51342)!
+it('resolves team points against full polygons and checks nearby names without counting self', () => {
+  expect(locate(data.areas, [24.711, 60.215])?.city).toBe('235')
+  expect(locate(data.areas, [24.93, 60.05])?.city).toBe('091')
+  expect(locate(data.areas, [0, 0])).toBeUndefined()
+  expect(locate(data.areas, [24.69076334, 60.21957861])).toBeUndefined()
+  expect(similar([oodi], 'other', [oodi.xy[0] + 0.0004, oodi.xy[1]])).toEqual([oodi])
+  expect(similar([oodi], oodi.name.toUpperCase(), [24.711, 60.215])).toEqual([oodi])
+  expect(similar([oodi], oodi.name, oodi.xy, oodi.id)).toEqual([])
+})
+it('keeps unique local address suggestions within their recorded city', () => {
+  const entries: [string, string, string, number, number][] = load('addresses')
+  const unique = new Set<string>()
+  for (const [fi, , city, x, y] of entries) {
+    if (!booleanPointInPolygon([x, y], shapes.get('0-' + city)!, { ignoreBoundary: true }))
+      throw Error(fi)
+    unique.add(city + fi.toLowerCase())
+  }
+  expect(unique.size).toBe(entries.length)
+  expect(new Set(entries.map((row) => row[2])).size).toBe(4)
+})
 it('shows the latest release from CHANGE_LOG.md', () => {
   const log = readFileSync('CHANGE_LOG.md', 'utf8')
   expect(log.match(/^## (\d+\.\d+)\b/m)?.[1]).toBe(version)
@@ -67,7 +87,7 @@ describe('Seutukartta', () => {
   it('keeps unique hierarchical keys and city totals', () => {
     expect(areas.length).toBe(data.areas.features.length)
     expect(
-      [...cities, { code: '235' }].map(
+      cities.map(
         (c) => areas.filter((f) => f.properties.city === c.code && f.properties.level === 3).length,
       ),
     ).toEqual([148, 88, 61, 9])
@@ -108,9 +128,12 @@ describe('Seutukartta', () => {
   it('skips redundant levels without inventing toponyms', () => {
     expect(below('0-235')).toHaveLength(4)
     expect(below('2-0924061000')).toEqual([])
-    expect(path('3-2351001002').map((a) => a.name)).toEqual(['Espoo', 'Kauniainen', '№ 001', '№ 002'])
-    expect(below().length).toBe(3)
-    expect(data.places.filter((p) => p.city === '235' && contains('0-049', p))).toHaveLength(7)
+    expect(path('3-2351001002').map((a) => a.name)).toEqual(['Kauniainen', '№ 001', '№ 002'])
+    expect(below().length).toBe(4)
+    expect(data.places.filter((p) => p.city === '235' && contains('0-049', p))).toHaveLength(0)
+    expect(cities.map((c) => data.places.filter((p) => contains('0-' + c.code, p)).length)).toEqual([
+      109, 55, 25, 7,
+    ])
   })
   it('keeps the complete official geometry, including the sea and forest', () => {
     for (const f of areas) {
@@ -150,10 +173,10 @@ describe('Seutukartta', () => {
     }
     const inside = [24.703, 60.216],
       outside = [24.75, 60.23]
-    expect(pick('0-091', inside)).toBe('0-049')
+    expect(pick('0-091', inside)).toBe('0-235')
     expect(pick('0-049', inside)).toBe('0-235')
     expect(pick('1-0491000000', inside)).toBe('0-235')
-    expect(pick('0-235', outside)).toBe('1-0491000000')
+    expect(pick('0-235', outside)).toBe('0-049')
     expect(pick('0-235', inside)).toBe('2-2351002000')
     expect(pick('2-0491015000', inside)).toBe('2-2351002000')
     expect(pick('3-0491015151', inside)).toBe('3-2351002004')
@@ -167,7 +190,7 @@ describe('Seutukartta', () => {
     const paint = areaPainter(map, data.areas)
     paint('0-049', [], true)
     expect(map.setFeatureState).toHaveBeenCalledWith(
-      { source: 'areas', id: '0-235' },
+      { source: 'areas', id: '1-0491000000' },
       { interior: true },
     )
     map.setFeatureState.mockClear()

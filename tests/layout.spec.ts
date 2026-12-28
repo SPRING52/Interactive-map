@@ -45,7 +45,7 @@ test('keyboard, pointer and touch navigation fit the active city in both themes 
         expect(await page.locator('.panel').evaluate((p) => p.scrollWidth <= p.clientWidth + 1)).toBe(
           true,
         )
-        if (name !== 'Espoo') await page.locator('.controls button').first().click()
+        await page.locator('.controls button').first().click()
       }
     }
     await page.locator('.settings button').last().click()

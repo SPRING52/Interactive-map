@@ -50,6 +50,14 @@ for (const [level, layer] of levels.entries()) {
     })
   }
 }
+const extra = new Map([
+  ...[20458, 20459, 20476, 20609, 20736, 20891, 20984].map((id) => [id, 'food']),
+  ...[32358, 32359, 32360].map((id) => [id, 'shop']),
+  ...[
+    39291, 39674, 39795, 53583, 53584, 53586, 53969, 71426, 71427, 71639, 71642, 71678, 71681, 71682,
+    71683, 77690, 79550, 80988,
+  ].map((id) => [id, 'view']),
+])
 const rules = [
   ['beach', /\buimaranta$/i],
   [
@@ -78,7 +86,7 @@ for (const u of units) {
   if (replacement && replacement.name_fi === u.name_fi && replacement.modified_time >= u.modified_time)
     continue
   const name = u.name_fi?.trim()
-  const kind = rules.find(([, re]) => re.test(name))?.[0]
+  const kind = extra.get(u.id) ?? rules.find(([, re]) => re.test(name))?.[0]
   if (!kind || /latauspiste/i.test(name)) continue
   const xy = [u.longitude, u.latitude]
   if (!xy.every(Number.isFinite)) continue
@@ -112,19 +120,34 @@ for (const city of cities) {
   if (!count || counts.includes(0)) throw Error('Missing data ' + city)
   console.log(city, counts, count)
 }
-// Only the navigation tree changes. Keep the official polygons and bounds at every level.
-const territories = areas.map((shape) => {
-  const { city, id, parent } = shape.properties
-  const section = city === '235' ? '049' : city
-  return {
-    ...shape,
-    properties: { ...shape.properties, section, parent: id === '0-235' ? '0-049' : parent },
-  }
-})
+const geometry = JSON.stringify({ type: 'FeatureCollection', features: areas })
 await mkdir('data', { recursive: true })
-await writeFile('data/municipal.json', JSON.stringify({ type: 'FeatureCollection', features: areas }))
-await writeFile(
-  'public/data/areas.json',
-  JSON.stringify({ type: 'FeatureCollection', features: territories }),
-)
+await writeFile('data/municipal.json', geometry)
+await writeFile('public/data/areas.json', geometry)
 await writeFile('public/data/places.json', JSON.stringify(places))
+
+// Only public street addresses and approximate positions, no unit contacts or descriptions.
+const addresses = new Map()
+const addressPattern = /^[\p{L} .’'-]{2,65} [0-9]{1,4}(?:[-–][0-9]{1,4})? *[a-zA-Z]?$/u
+const citiesByName = new Map(
+  areas.filter((a) => a.properties.level === 0).map((a) => [a.properties.name.toLowerCase(), a]),
+)
+for (const u of units) {
+  const street = u.street_address_fi?.trim()
+  const city = citiesByName.get(u.address_city_fi?.trim().toLowerCase())
+  if (!street || !city || !addressPattern.test(street)) continue
+  const key = city.properties.city + ' ' + street.toLowerCase()
+  if (addresses.has(key)) continue
+  const xy = [u.longitude, u.latitude]
+  if (!xy.every(Number.isFinite) || !booleanPointInPolygon(xy, city, { ignoreBoundary: true })) continue
+  const hits = small.filter(
+    (a) =>
+      a.properties.city === city.properties.city &&
+      booleanPointInPolygon(xy, a, { ignoreBoundary: true }),
+  )
+  if (hits.length !== 1) continue
+  const sv = u.street_address_sv?.trim()
+  addresses.set(key, [street, sv && addressPattern.test(sv) ? sv : '', city.properties.city, ...xy])
+}
+await writeFile('public/data/addresses.json', JSON.stringify([...addresses.values()]))
+console.log('addresses', addresses.size)

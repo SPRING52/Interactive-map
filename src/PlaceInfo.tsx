@@ -196,6 +196,21 @@ const notes: Record<number, [string, string]> = {
 }
 export function description(place: Place, lang: Lang, district: string) {
   const i = lang === 'ru' ? 0 : 1
+  if (place.owner) return place.description || place.category || copy[lang][place.kind]
+  if (place.kind === 'food')
+    return (
+      [
+        /^Kahvila/.test(place.name) ? 'Кафе' : 'Ресторан',
+        /^Kahvila/.test(place.name) ? 'Кав’ярня' : 'Ресторан',
+      ][i] +
+      (i ? ' у районі ' : ' в районе ') +
+      district +
+      '.'
+    )
+  if (place.kind === 'view')
+    return ['Вышка для наблюдения за птицами.', 'Вежа для спостереження за птахами.'][i]
+  if (place.kind === 'shop')
+    return ['Крытый рынок в районе ', 'Критий ринок у районі '][i] + district + '.'
   if (notes[place.id]) return notes[place.id][i]
   const kind =
     place.kind === 'beach'

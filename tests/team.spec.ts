@@ -35,6 +35,7 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await page.routeWebSocket('wss://helsinki-test.supabase.co/**', () => {})
   await page.route('https://helsinki-test.supabase.co/**', async (route) => {
     const req = route.request()
+    if (req.url().includes('/rest/v1/team_places')) return route.fulfill({ json: [] })
     if (req.url().includes('/rest/v1/place_marks')) return route.fulfill({ json: [] })
     if (req.url().includes('/auth/v1/settings')) return route.fulfill({ json: { external: { google } } })
     if (req.url().includes('/rest/v1/profiles')) {
@@ -112,6 +113,18 @@ test('a late join and profile edits sync across sessions, revoked access closes 
   let revoked = false
   const listeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
   const markListeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
+  const placeListeners = new Map<Page, (event: 'INSERT' | 'UPDATE') => void>()
+  const shared = {
+    id: -1,
+    name: 'Test Bike',
+    lon: 24.711,
+    lat: 60.215,
+    owner: 'second',
+    kind: 'park',
+    revision: 1,
+    archived: false,
+  }
+  let added = false
   const records: Mark[] = []
   let rejectNext = true
   async function connect(client: Page, profile: typeof first) {
@@ -127,7 +140,8 @@ test('a late join and profile edits sync across sessions, revoked access closes 
           )
           send('phx_reply', { status: 'ok', response: { postgres_changes: filters } }, ref)
           const table = filters[0].table
-          const subscribers = table === 'profiles' ? listeners : markListeners
+          const subscribers =
+            table === 'profiles' ? listeners : table === 'team_places' ? placeListeners : markListeners
           subscribers.set(client, (type) => {
             const ids = filters
               .filter((f: { event: string }) => f.event === type)
@@ -139,13 +153,20 @@ test('a late join and profile edits sync across sessions, revoked access closes 
           })
         } else if (event === 'heartbeat' || event === 'phx_leave') {
           if (event === 'phx_leave')
-            (topic.endsWith('team-marks') ? markListeners : listeners).delete(client)
+            (topic.endsWith('team-marks')
+              ? markListeners
+              : topic.endsWith('team-places')
+                ? placeListeners
+                : listeners
+            ).delete(client)
           send('phx_reply', { status: 'ok', response: {} }, ref)
         }
       })
     })
     await client.route('https://helsinki-test.supabase.co/**', async (route) => {
       const request = route.request()
+      if (request.url().includes('/rest/v1/team_places'))
+        return route.fulfill({ json: added ? [shared] : [] })
       if (request.url().includes('/rest/v1/place_marks')) {
         if (request.method() === 'GET')
           return route.fulfill({ json: revoked && profile === first ? [] : records })
@@ -247,7 +268,7 @@ test('a late join and profile edits sync across sessions, revoked access closes 
     await state(page, 'friend')
     await state(friend, 'mine')
     await page.reload()
-    await expect(page.locator('.team-progress')).toContainText('1/169')
+    await expect(page.locator('.team-progress')).toContainText('1/196')
     await page.getByTitle('Категории').click()
     const filter = page.getByLabel('Визиты и списки', { exact: true })
     await filter.selectOption('wanted')
@@ -259,7 +280,14 @@ test('a late join and profile edits sync across sessions, revoked access closes 
     await press(friend, 'Отменить мой визит')
     await expect(page.locator('.rows .row')).toHaveCount(0)
     await filter.selectOption('')
-    await expect(page.locator('.team-progress')).toContainText('0/169')
+    await expect(page.locator('.team-progress')).toContainText('0/196')
+    added = true
+    placeListeners.get(page)!('INSERT')
+    await expect(page.locator('.team-progress')).toContainText('0/197')
+    shared.archived = true
+    shared.revision++
+    placeListeners.get(page)!('UPDATE')
+    await expect(page.locator('.team-progress')).toContainText('0/196')
     await page.locator('.language select').selectOption('don')
     revoked = true
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
@@ -289,6 +317,7 @@ test('switching accounts discards private state before revalidation and an idle 
     release = resolve
   })
   await page.route('https://helsinki-test.supabase.co/**', async (route) => {
+    if (route.request().url().includes('/rest/v1/team_places')) return route.fulfill({ json: [] })
     if (route.request().url().includes('/rest/v1/place_marks')) return route.fulfill({ json: [] })
     if (!route.request().url().includes('/rest/v1/profiles')) return route.fulfill({ status: 403 })
     if (blocked) await pending
@@ -323,4 +352,101 @@ test('switching accounts discards private state before revalidation and an idle 
   await page.clock.fastForward(61000)
   await expect(page.locator('.gate').getByRole('status')).toContainText('Не удалось подтвердить доступ')
   await expect(page.locator('.map, .member, .team')).toHaveCount(0)
+})
+
+test('team place preview, search, GPS, edit, archive and restore', async ({ page }, info) => {
+  const touch = info.project.name === 'touch'
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.context().grantPermissions(['geolocation'])
+  await page.context().setGeolocation({ longitude: 24.711, latitude: 60.215 })
+  const press = async (name: string) => {
+    const b = page.getByRole('button', { name, exact: true })
+    if (touch) await b.tap()
+    else await b.click()
+  }
+  let saved: Record<string, unknown> | undefined
+  let owner = 'first'
+  await page.routeWebSocket('wss://helsinki-test.supabase.co/**', () => {})
+  await page.route('https://helsinki-test.supabase.co/**', async (route) => {
+    const req = route.request()
+    if (req.url().includes('/rest/v1/profiles'))
+      return route.fulfill({
+        json: [
+          { id: 'first', nickname: 'A', color: '#abcdef', avatar: 'star' },
+          { id: 'second', nickname: 'B', color: '#111111', avatar: 'bike' },
+        ],
+      })
+    if (req.url().includes('/rest/v1/place_marks')) return route.fulfill({ json: [] })
+    if (!req.url().includes('/rest/v1/team_places')) return route.fulfill({ status: 403 })
+    if (req.method() === 'GET') return route.fulfill({ json: saved ? [{ ...saved, owner }] : [] })
+    const body = req.postDataJSON()
+    expect(body).not.toHaveProperty('owner')
+    if (req.method() === 'POST') {
+      expect(saved).toBeUndefined()
+      saved = { ...body, id: -1, owner: 'first', revision: 1, archived: false }
+    } else {
+      expect(req.url()).toContain('revision=eq.' + saved!.revision)
+      saved = { ...saved, ...body, revision: Number(saved!.revision) + 1 }
+    }
+    await route.fulfill({ json: saved })
+  })
+  await page.goto('/')
+  await setSession(page, 'first')
+  await press('Добавить место')
+  const dialog = page.locator('.editor')
+  await dialog.getByRole('searchbox').fill('Mannerheimvägen 30')
+  await press('Mannerheimintie 30 · Helsinki')
+  await expect(page.locator('.pick-bar')).toContainText('Helsinki')
+  await press('Отмена')
+  await dialog.getByRole('searchbox').fill('Oodi')
+  await press('Keskustakirjasto Oodi')
+  await expect(page.locator('.pick-bar')).toContainText('Kluuvi')
+  await press('Выбрать точку')
+  await expect(dialog.getByRole('checkbox')).toBeVisible()
+  await press('Моя позиция')
+  await expect(page.locator('.pick-bar')).toContainText('Kauniainen')
+  expect(saved).toBeUndefined()
+  await press('Выбрать точку')
+  await press('На карте')
+  const view = page.viewportSize()!
+  const x = view.width / 2 + 45,
+    y = view.height / 2 - 55
+  if (touch) await page.touchscreen.tap(x, y)
+  else await page.mouse.click(x, y)
+  await press('Выбрать точку')
+  await dialog.getByLabel('Название места').fill('Test Park')
+  await dialog.locator('select').selectOption('custom')
+  await dialog.getByLabel('Название категории').fill('Ride')
+  await dialog.getByTitle('Велосипед').click()
+  if (await dialog.getByRole('checkbox').count()) await dialog.getByRole('checkbox').check()
+  await page.screenshot({ path: '.cache/editor-' + info.project.name + '.png' })
+  await press('Сохранить')
+  await expect(page.locator('.heading h1')).toHaveText('Test Park')
+  expect(saved?.lon).toBeGreaterThan(24.711)
+  expect(saved?.symbol).toBe('bike')
+  await expect(page.locator('nav')).toContainText('Kauniainen')
+  await press('Изменить место')
+  await dialog.getByLabel('Название места').fill('Ride Stop')
+  if (await dialog.getByRole('checkbox').count()) await dialog.getByRole('checkbox').check()
+  await press('Сохранить')
+  await expect(page.locator('.heading h1')).toHaveText('Ride Stop')
+  await page.reload()
+  await expect(page.locator('.team-progress')).toContainText('/197')
+  await page.getByRole('searchbox').fill('Ride Stop')
+  await page.locator('.row').first().click()
+  await press('Изменить место')
+  await press('В архив')
+  await press('В архив')
+  await expect(page.locator('.team-progress')).toContainText('/196')
+  await press('Добавить место')
+  await dialog.locator('summary').click()
+  await press('Вернуть · Ride Stop')
+  await expect(page.locator('.heading h1')).toHaveText('Ride Stop')
+  owner = 'second'
+  await page.reload()
+  await expect(page.locator('.team-progress')).toContainText('/197')
+  await page.getByRole('searchbox').fill('Ride Stop')
+  await page.locator('.row').first().click()
+  await expect(page.locator('.heading h1')).toHaveText('Ride Stop')
+  await expect(page.locator('.edit-place')).toHaveCount(0)
 })

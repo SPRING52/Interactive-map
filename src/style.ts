@@ -6,7 +6,6 @@ import type {
 } from 'maplibre-gl'
 import type { Areas, Place } from './model'
 import { cities } from './model'
-import { districtId } from './mapAreas'
 import type { Summary } from './marks'
 
 export function points(places: Place[], marks?: Map<number, Summary>) {
@@ -37,7 +36,7 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
   const accent = dark ? '#ff875f' : '#e5522c'
   const byCity: ExpressionSpecification = [
     'match',
-    ['get', 'section'],
+    ['get', 'city'],
     cities[0].code,
     cities[0].color,
     ...cities.slice(1).flatMap((c) => [c.code, c.color]),
@@ -152,7 +151,7 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
       id: 'borders',
       source: 'areas',
       type: 'line',
-      filter: ['all', ['==', 'level', 0], ['!=', 'city', '235']],
+      filter: ['==', 'level', 0],
       paint: {
         'line-color': byCity,
         'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2.4],
@@ -178,16 +177,6 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
         'line-opacity': ['case', ['boolean', ['feature-state', 'interior'], false], 0.85, 0],
         'line-width': 1.4,
         'line-dasharray': [4, 3],
-      },
-    },
-    {
-      id: 'kauniainen',
-      source: 'areas',
-      type: 'line',
-      filter: ['==', 'id', districtId],
-      paint: {
-        'line-color': dark ? '#ffca64' : '#a95b06',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.3, 12, 2.5],
       },
     },
     {

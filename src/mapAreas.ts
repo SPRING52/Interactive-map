@@ -1,31 +1,20 @@
 import type { Map as GLMap } from 'maplibre-gl'
 import type { Areas, Area, Shape } from './model'
 
-// In the navigation tree the municipal ring of Kauniainen is an Espoo district.
-export const districtId = '0-235'
-export const navigationLevel = (area: Area) => (area.id === districtId ? 1 : area.level)
-
 // Inside the selection descend one visible step. Outside it, keep the same
 // level, including across parent boundaries. MapLibre can return hits in any order.
 export function areaAt(
-  hits: Pick<Area, 'id' | 'level' | 'section' | 'city'>[],
+  hits: Pick<Area, 'id' | 'level' | 'city'>[],
   selected: Shape | undefined,
   children: Shape[],
 ) {
   const child = hits.find((hit) => children.some((f) => f.properties.id === hit.id))
   if (child) return child.id
-  if (!selected) {
-    const city = hits.find((hit) => hit.level === 0)
-    if (city) return '0-' + city.section
-    return
-  }
-  const level = navigationLevel(selected.properties)
+  const level = selected?.properties.level ?? 0
   const peer = hits.find((hit) => hit.level === level)
-  if (!peer) return
-  let id = peer.id
-  if (level === 0) id = '0-' + peer.section
-  if (level === 1 && peer.city === '235') id = districtId
-  if (id !== selected.properties.id) return id
+  if (!peer || peer.id === selected?.properties.id) return
+  // Kauniainen's single level-1 polygon repeats its municipal boundary.
+  return level === 1 && peer.city === '235' ? '0-235' : peer.id
 }
 
 type Highlight = { selected?: boolean; interior?: boolean; opened?: boolean }
@@ -53,7 +42,12 @@ export function areaPainter(map: Pick<GLMap, 'setFeatureState' | 'removeFeatureS
       for (const f of children) mark(f.properties.id, 'interior')
     } else if (selected) {
       for (const { properties } of areas.features) {
-        if (properties.parent === selected) mark(properties.id, 'interior')
+        if (
+          selected === '0-235'
+            ? properties.city === '235' && properties.level === 2
+            : properties.parent === selected
+        )
+          mark(properties.id, 'interior')
       }
     }
     for (const id of previous.keys()) {

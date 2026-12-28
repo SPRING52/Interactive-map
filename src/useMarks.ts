@@ -27,23 +27,34 @@ export function useMarks(places: Place[]) {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    const { data, error } = await db
-      .from('place_marks')
-      .select(columns)
-      .abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
-    if (controller.signal.aborted) return
-    request.current = null
-    setLoadError(!!error)
-    if (data) {
-      setRows(data)
-      setFailed((change) =>
-        change &&
-        !!data.find((m) => m.user_id === me?.id && m.place_id === change.id)?.[change.field] ===
-          change.value
-          ? undefined
-          : change,
-      )
+    const data: Mark[] = []
+    for (let start = 0; ; start += 500) {
+      const page = await db
+        .from('place_marks')
+        .select(columns)
+        .order('user_id')
+        .order('place_id')
+        .range(start, start + 499)
+        .abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      if (controller.signal.aborted) return
+      if (page.error) {
+        request.current = null
+        setLoadError(true)
+        return
+      }
+      data.push(...page.data)
+      if (page.data.length < 500) break
     }
+    request.current = null
+    setLoadError(false)
+    setRows(data)
+    setFailed((change) =>
+      change &&
+      !!data.find((m) => m.user_id === me?.id && m.place_id === change.id)?.[change.field] ===
+        change.value
+        ? undefined
+        : change,
+    )
   }, [db, me?.id])
 
   useEffect(() => {

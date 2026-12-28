@@ -4,13 +4,15 @@ import worker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { Compass, Layers, Minus, Plus, Scan } from 'lucide-react'
 import { cities, type Area, type Data, type Place, type Shape, type View, type XY } from './model'
 import { points, style } from './style'
-import { areaAt, areaPainter, districtId, navigationLevel } from './mapAreas'
+import { areaAt, areaPainter } from './mapAreas'
 import { visitIcon } from './visitIcon'
 import type { summarize } from './marks'
 import { copy, type Lang } from './i18n'
 
 setWorkerUrl(worker)
 type Props = {
+  picking?: import('./community').Picking
+  onPick: (xy: XY) => void
   data: Data
   dark: boolean
   lang: Lang
@@ -30,48 +32,19 @@ type Props = {
 }
 const duration = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 620)
 
-// Keep the district button clear of the clusters at the current zoom.
-function placeDistrictLabel(map: GLMap, marker: Marker) {
-  if (!map.getLayer('pins')) return
-  const label = marker.getElement()
-  const { x, y } = map.project(marker.getLngLat())
-  const w = label.offsetWidth / 2,
-    h = label.offsetHeight / 2
-  const { clientWidth, clientHeight } = map.getContainer()
-  for (const gap of [24, 46, 68]) {
-    for (const [dx, dy] of [
-      [0, -h - gap],
-      [-w - gap, 0],
-      [w + gap, 0],
-      [0, h + gap],
-    ]) {
-      const left = x + dx - w,
-        top = y + dy - h
-      const right = x + dx + w,
-        bottom = y + dy + h
-      if (left < 6 || top < 64 || right > clientWidth - 6 || bottom > clientHeight - 24) continue
-      if (
-        map.queryRenderedFeatures(
-          [
-            [left - 3, top - 3],
-            [right + 3, bottom + 3],
-          ],
-          { layers: ['pins'] },
-        ).length
-      )
-        continue
-      label.style.visibility = ''
-      const covered = map.queryRenderedFeatures([x, y], { layers: ['pins'] }).length > 0
-      label.style.setProperty('--leader', (covered ? gap - 17 : gap) + 'px')
-      label.dataset.side = dx < 0 ? 'left' : dx > 0 ? 'right' : dy < 0 ? 'above' : 'below'
-      marker.setOffset([dx, dy])
-      return
-    }
-  }
-  label.style.visibility = 'hidden'
-}
-
 function frame(map: GLMap, p: Props, animate: boolean) {
+  if (p.picking) {
+    if (p.picking.origin)
+      map.easeTo({
+        center: p.picking.origin,
+        zoom: 16,
+        offset: [0, -48],
+        pitch: 0,
+        bearing: 0,
+        duration: animate ? duration() : 0,
+      })
+    return
+  }
   const panel = document.querySelector<HTMLElement>('.panel')!
   const rect = panel.getBoundingClientRect()
   const mobile = matchMedia('(max-width: 760px)').matches
@@ -182,6 +155,10 @@ export function RegionMap(props: Props) {
     })
     instance.on('mousemove', (e) => {
       const p = latest.current
+      if (p.picking) {
+        instance.getCanvas().style.cursor = 'crosshair'
+        return
+      }
       if (!instance.getLayer('districts')) return
       if ((e.originalEvent.target as HTMLElement).closest('.maplibregl-marker')) return
       const hit = instance.queryRenderedFeatures(e.point, { layers: ['pins', 'districts'] })
@@ -197,6 +174,10 @@ export function RegionMap(props: Props) {
     const leaveMap = () => latest.current.setHover()
     instance.getContainer().addEventListener('mouseleave', leaveMap)
     instance.on('click', async (e) => {
+      if (latest.current.picking) {
+        latest.current.onPick([e.lngLat.lng, e.lngLat.lat])
+        return
+      }
       if (!instance.getLayer('districts')) return
       if ((e.originalEvent.target as HTMLElement).closest('.maplibregl-marker')) return
       const p = latest.current
@@ -260,7 +241,7 @@ export function RegionMap(props: Props) {
   }, [map, props.dark])
   useEffect(() => {
     if (!map || !version || !map.getLayer('peers')) return
-    const level = props.selected && navigationLevel(props.selected.properties)
+    const level = props.selected?.properties.level
     map.setFilter('peers', ['==', 'level', level || -1])
   }, [map, version, props.selected])
   useEffect(() => {
@@ -326,29 +307,26 @@ export function RegionMap(props: Props) {
     if (!map) return
     const id = requestAnimationFrame(() => frame(map, latest.current, true))
     return () => cancelAnimationFrame(id)
-  }, [map, props.selected, props.place, props.home, props.preview, props.hidden])
+  }, [
+    map,
+    props.selected,
+    props.place,
+    props.home,
+    props.preview,
+    props.hidden,
+    !!props.picking,
+    props.picking?.origin,
+  ])
   const selectedMark = props.place && props.summary?.byPlace.get(props.place.id)
   useEffect(() => {
-    if (!map || props.selected?.properties.id !== '0-049') return
-    const label = document.createElement('button')
-    label.className = 'district-pin'
-    label.dataset.side = 'above'
-    label.textContent = 'Kauniainen'
-    label.onmouseenter = label.onfocus = () => latest.current.setHover(districtId)
-    label.onmouseleave = label.onblur = () => latest.current.setHover()
-    label.onclick = () => latest.current.navigate({ area: districtId })
-    const marker = new Marker({ element: label, offset: [0, -40] })
-      .setLngLat([24.711, 60.215])
-      .addTo(map)
-    const position = () => placeDistrictLabel(map, marker)
-    map.on('idle', position)
-    return () => {
-      map.off('idle', position)
-      marker.remove()
-    }
-  }, [map, props.selected])
-  useEffect(() => {
     if (!map) return
+    if (props.picking) {
+      if (!props.picking.point || props.picking.error) return
+      const pin = new Marker({ color: '#f75425' }).setLngLat(props.picking.point).addTo(map)
+      return () => {
+        pin.remove()
+      }
+    }
     if (props.place) {
       const el = document.createElement('div')
       el.className = 'selected-pin'
@@ -370,10 +348,24 @@ export function RegionMap(props: Props) {
       el.textContent = c.name
       el.onmouseenter = () => latest.current.setHover('0-' + c.code)
       el.onclick = () => latest.current.navigate({ area: '0-' + c.code })
-      return new Marker({ element: el, anchor: 'bottom' }).setLngLat(c.xy).addTo(map)
+      return new Marker({
+        element: el,
+        anchor: c.code === '235' ? 'top' : 'bottom',
+        offset: c.code === '235' ? [0, 16] : [0, 0],
+      })
+        .setLngLat(c.xy)
+        .addTo(map)
     })
     return () => marks.forEach((m) => m.remove())
-  }, [map, props.overview, props.place, selectedMark?.state, selectedMark?.color, props.friendName])
+  }, [
+    map,
+    props.picking,
+    props.overview,
+    props.place,
+    selectedMark?.state,
+    selectedMark?.color,
+    props.friendName,
+  ])
 
   return (
     <>

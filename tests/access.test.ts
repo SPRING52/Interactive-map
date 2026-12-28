@@ -36,6 +36,7 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
  `)
     await db.exec(readFileSync('supabase/migrations/20261226144334_private_team.sql', 'utf8'))
     await db.exec(readFileSync('supabase/migrations/20261227124520_place_marks.sql', 'utf8'))
+    await db.exec(readFileSync('supabase/migrations/20261228094320_team_places.sql', 'utf8'))
     const ids = JSON.parse(readFileSync('public/data/places.json', 'utf8')).map(
       (p: { id: number }) => p.id,
     )
@@ -138,7 +139,38 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
       { user_id: id(2), visited: false, visited_at: null, favorite: true, wanted: true },
     ])
     expect((await db.query('delete from storage.objects')).affectedRows).toBe(1)
+    const insertPlace = () =>
+      db.query<{ id: number }>(
+        "insert into public.team_places(request_id,name,lon,lat,kind) values ($1,'Test',24.711,60.215,'view') returning id",
+        [id(7)],
+      )
+    const readPlaces = () => db.query('select owner,archived,revision from public.team_places')
+    const archive = () => db.query('update public.team_places set archived=true where revision=1')
+    const placeId = (await insertPlace()).rows[0].id
+    expect(placeId).toBeLessThan(0)
+    await expect(insertPlace()).rejects.toThrow()
+    await expect(db.query('update public.team_places set owner=$1', [id(2)])).rejects.toThrow()
+    await expect(db.query("update public.team_places set kind='custom'")).rejects.toThrow()
+    await expect(db.query('update public.team_places set lat=0')).rejects.toThrow()
+    await expect(db.query('delete from public.team_places')).rejects.toThrow()
+    await login(2)
+    expect((await readPlaces()).rows).toHaveLength(1)
+    expect((await archive()).affectedRows).toBe(0)
+    await db.query('insert into public.place_marks(place_id,visited) values($1,true)', [placeId])
+    await login(1)
+    expect((await archive()).affectedRows).toBe(1)
+    expect((await archive()).affectedRows).toBe(0)
+    expect(
+      (await db.query('update public.team_places set archived=false where revision=2')).affectedRows,
+    ).toBe(1)
+    expect(
+      (await db.query('select visited from public.place_marks where place_id=$1', [placeId])).rows,
+    ).toEqual([{ visited: true }])
+    await login(0)
+    await expect(readPlaces()).rejects.toThrow()
     await login(3)
+    expect((await readPlaces()).rows).toEqual([])
+    await expect(insertPlace()).rejects.toThrow()
     expect((await readMarks()).rows).toEqual([])
     await expect(mark()).rejects.toThrow()
     expect((await profiles()).rows).toHaveLength(0)

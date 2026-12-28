@@ -37,8 +37,8 @@ test('region, navigation, preview and settings', async ({ page }, info) => {
     Math.round(ready),
     (await Promise.all(sizes)).reduce((a, b) => a + b, 0),
   )
-  await expect(page.locator('.city-pin')).toHaveCount(3)
-  await expect(row('Kauniainen')).toHaveCount(0)
+  await expect(page.locator('.city-pin')).toHaveCount(4)
+  await expect(row('Kauniainen')).toHaveCount(1)
   await press(title('Скрыть панель'))
   await expect(page.locator('.panel')).toBeHidden()
   await press(title('Показать панель'))
@@ -58,10 +58,10 @@ test('region, navigation, preview and settings', async ({ page }, info) => {
     await page.mouse.click(x, y)
   }
   await expect(heading).toHaveText('Espoo')
+  await press(title('Назад'))
   await press(row('Kauniainen'))
   await expect(heading).toHaveText('Kauniainen')
   await expect(page.locator('.rows')).toContainText('7 мест')
-  await press(title('Назад'))
   await press(title('Назад'))
   if (!touch) {
     await row('Espoo').hover()

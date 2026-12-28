@@ -15,6 +15,15 @@ import {
   Waves,
   Landmark,
   FerrisWheel,
+  Coffee,
+  Binoculars,
+  ShoppingBag,
+  Castle,
+  KeyRound,
+  Camera,
+  Star,
+  MapPinPlus,
+  Pencil,
   X,
   ExternalLink,
   Eye,
@@ -32,24 +41,29 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './ui.css'
 import { RegionMap } from './RegionMap'
 import { Brand, Skyline, Version } from './Art'
-import {
-  cities,
-  hierarchy,
-  matches,
-  normalized,
-  section,
-  type Data,
-  type View,
-  type Kind,
-} from './model'
+import { cities, locate, hierarchy, matches, normalized, type Data, type View, type Kind } from './model'
 import { PlaceInfo } from './PlaceInfo'
 import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
 import { acceptsMark, type MarkFilter } from './marks'
 import { useMarks } from './useMarks'
+import { useCommunity, type Picking, type TeamPlace } from './community'
+import { PlaceEditor, symbols } from './PlaceEditor'
 import { TeamGate, ProfileMenu } from './team'
 import { copy, amount, type Lang } from './i18n'
 
-const icons = { park: TreePine, beach: Waves, sight: Landmark, fun: FerrisWheel }
+const icons = {
+  park: TreePine,
+  beach: Waves,
+  sight: Landmark,
+  fun: FerrisWheel,
+  food: Coffee,
+  view: Binoculars,
+  shop: ShoppingBag,
+  abandoned: Castle,
+  secret: KeyRound,
+  photo: Camera,
+  custom: Star,
+}
 const savedTheme = localStorage.getItem('theme')
 const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches
 const savedLang = localStorage.getItem('lang')
@@ -68,7 +82,11 @@ function MapSession({ data }: { data: Data }) {
   )
 }
 
-function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: Lang) => void }) {
+function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: Lang) => void }) {
+  const source = useCommunity(base)
+  const { data } = source
+  const [editor, setEditor] = useState<{ initial?: TeamPlace }>()
+  const [picking, pick] = useState<Picking>()
   const [dark, setDark] = useState(savedTheme ? savedTheme === 'dark' : prefersDark)
   const [history, setHistory] = useState<View[]>([{}])
   const [hover, setHover] = useState<string>()
@@ -89,6 +107,9 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
   const tree = useMemo(() => hierarchy(data), [data])
   const current = history.at(-1)!
   const place = data.places.find((p) => p.id === current.place)
+  useEffect(() => {
+    if (current.place && !place && !editor) navigate({})
+  }, [current.place, place, editor])
   const key = current.area ?? place?.area
   const selected = tree.shapes.get(key ?? '')
   const path = tree.path(key)
@@ -176,6 +197,10 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
   }
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
+      if (editor) {
+        if (e.key === 'Escape' && picking) pick(undefined)
+        return
+      }
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) hidden ? hide(false) : back()
     }
     window.addEventListener('keydown', escape)
@@ -183,7 +208,12 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
   })
   const startY = useRef(0)
   return (
-    <main className={dark ? 'dark' : ''} data-expanded={expanded} data-hidden={hidden}>
+    <main
+      className={dark ? 'dark' : ''}
+      data-expanded={expanded}
+      data-hidden={hidden || !!picking}
+      data-picking={!!picking}
+    >
       <RegionMap
         {...{
           data,
@@ -200,10 +230,33 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           navigate,
           setHover,
           overview,
-          hidden,
+          hidden: hidden || !!picking,
+          picking,
+          onPick: (xy: [number, number]) =>
+            pick((prev) => prev && { ...prev, point: xy, error: !locate(data.areas, xy) }),
         }}
         childrenAreas={key && !place ? childrenAreas : []}
       />
+      {editor && (
+        <PlaceEditor
+          source={source}
+          initial={editor.initial}
+          lang={lang}
+          kinds={Object.keys(icons) as Kind[]}
+          picking={picking}
+          pick={pick}
+          close={(id) => {
+            setEditor(undefined)
+            pick(undefined)
+            if (id) {
+              clear()
+              resetView()
+              hide(false)
+              setHistory([{}, { place: id }])
+            }
+          }}
+        />
+      )}
       <div className="top">
         <Brand />
         <div className="settings">
@@ -244,7 +297,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           </button>
         </div>
       </div>
-      <section id="sidebar" className="panel" hidden={hidden} aria-label={t.map}>
+      <section id="sidebar" className="panel" hidden={hidden || !!picking} aria-label={t.map}>
         <button
           className="handle"
           title={t.panel}
@@ -261,6 +314,12 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           <span />
           {expanded ? <ChevronDown /> : <ChevronUp />}
         </button>
+        {source.error && (
+          <div role="alert" className="mark-warning">
+            {t.placeError}
+            <button onClick={() => void source.load()}>{t.retry}</button>
+          </div>
+        )}
         {marks?.loadError && (
           <div role="alert" className="mark-warning">
             {t.markError}
@@ -334,6 +393,16 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
             </button>
           )}
           <h1>{place ? place.name : overview ? t.select : (selected?.properties.name ?? t.result)}</h1>
+          {marks && !place && !current.group && (
+            <button
+              className="add-place"
+              title={t.addPlace}
+              disabled={!source.ready || source.error}
+              onClick={() => setEditor({})}
+            >
+              <MapPinPlus />
+            </button>
+          )}
           {!place && !current.group && (
             <button
               title={t.list}
@@ -390,9 +459,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                   <Skyline city={c.code} />
                   <span>
                     {c.name}
-                    <small>
-                      {amount(places.filter((p) => section(p.city) === c.code).length, lang)}
-                    </small>
+                    <small>{amount(places.filter((p) => p.city === c.code).length, lang)}</small>
                   </span>
                   <ChevronRight />
                 </button>
@@ -401,6 +468,20 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
           ) : place ? (
             <div className="detail">
               {marks && <PlaceMarks marks={marks} lang={lang} place={place} />}
+              {place.owner && (
+                <div className="community-label">
+                  {place.category || t[place.kind]} · {t.yourPlaces}
+                  {place.owner === source.me && (
+                    <button
+                      className="edit-place"
+                      onClick={() => setEditor({ initial: source.rows.find((r) => r.id === place.id) })}
+                    >
+                      <Pencil />
+                      {t.editPlace}
+                    </button>
+                  )}
+                </div>
+              )}
               <PlaceInfo
                 key={place.id}
                 place={place}
@@ -454,7 +535,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                   ))}
               <h2>{amount(places.length, lang)}</h2>
               {places.map((p) => {
-                const Icon = icons[p.kind]
+                const Icon = p.symbol ? symbols[p.symbol as keyof typeof symbols] : icons[p.kind]
                 const info = summary?.byPlace.get(p.id)
                 return (
                   <button key={p.id} className="row" onClick={() => navigate({ place: p.id })}>
@@ -462,7 +543,8 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
                     <span>
                       {p.name}
                       <small>
-                        {p.city === '235' ? 'Kauniainen' : cities.find((c) => c.code === p.city)?.name} ·{' '}
+                        {p.category && p.category + ' · '}
+                        {cities.find((c) => c.code === p.city)?.name} ·{' '}
                         {tree.shapes.get(p.area)?.properties.name}
                       </small>
                     </span>
