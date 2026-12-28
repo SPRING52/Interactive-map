@@ -53,7 +53,7 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await page.goto('/')
   await expect(page).toHaveTitle('To Go')
   await expect(page.locator('.gate .brand')).toHaveText('To Go')
-  await expect(page.locator('.gate .version')).toHaveText(/^v\d+\.\d+$/)
+  await expect(page.locator('.gate .version')).toHaveText(/^v\d+\.\d+(?:\.\d+)?$/)
   await expect(page.locator('.map')).toHaveCount(0)
   await page.getByText('Войти через Google').click()
   await expect(page.locator('.gate').getByRole('status')).toContainText('Приватный вход ещё не настроен')
@@ -68,6 +68,30 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   invited = true
   await page.getByText('Повторить').click()
   await expect(page.locator('.top .brand span')).toBeVisible()
+  await expect(page.locator('.team-progress')).toBeVisible()
+  const viewport = page.viewportSize()!
+  const credits = page.locator('.credits')
+  for (const [width, height] of [
+    [393, 695],
+    [320, 700],
+    [695, 393],
+    [viewport.width, viewport.height],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await press('Скрыть панель')
+    await expect(page.locator('#sidebar')).toBeHidden()
+    await expect(credits).toBeInViewport({ ratio: 1 })
+    const box = (await credits.boundingBox())!
+    expect(box.y + box.height).toBeCloseTo(height, 0)
+    const controls = (await page.locator('.controls').boundingBox())!
+    expect(controls.y + controls.height).toBeLessThanOrEqual(box.y)
+    if (touch && width === 393) await page.screenshot({ path: '.cache/credits-hidden.png' })
+    await press('Показать панель')
+    await expect(page.locator('#sidebar')).toBeVisible()
+    const restored = (await credits.boundingBox())!
+    const panel = (await page.locator('#sidebar').boundingBox())!
+    expect(restored.y + restored.height).toBeCloseTo(width <= 760 ? panel.y : height, 0)
+  }
   if (touch) await page.setViewportSize({ width: 320, height: 700 })
   expect(
     await page.locator('.top').evaluate((top) => {
@@ -397,6 +421,8 @@ test('team place preview, search, GPS, edit, archive and restore', async ({ page
   await dialog.getByRole('searchbox').fill('Mannerheimvägen 30')
   await press('Mannerheimintie 30 · Helsinki')
   await expect(page.locator('.pick-bar')).toContainText('Helsinki')
+  const bar = (await page.locator('.pick-bar').boundingBox())!
+  expect(bar.y + bar.height).toBeLessThanOrEqual((await page.locator('.credits').boundingBox())!.y)
   await press('Отмена')
   await dialog.getByRole('searchbox').fill('Oodi')
   await press('Keskustakirjasto Oodi')

@@ -634,6 +634,16 @@ dialog::backdrop {
     padding: 0;
   }
 }
+@media (max-width: 360px) {
+  .credits {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .credits .version {
+    font-size: inherit;
+    padding-right: 3px;
+  }
+}
 @media (max-height: 765px) and (max-width: 760px) {
   main {
     --sheet: min(47dvh, 292px);
@@ -764,7 +774,7 @@ article p {
     display: none;
   }
   main[data-hidden='true'] {
-    --sheet: 0px;
+    --sheet: env(safe-area-inset-bottom, 0px);
   }
   .rows:has(.detail) {
     flex: 1;
@@ -1028,7 +1038,7 @@ article p {
   .team-progress {
     margin-bottom: 4px;
   }
-  main[data-expanded='false']:has(.team-progress) {
+  main[data-hidden='false'][data-expanded='false']:has(.team-progress) {
     --sheet: min(48dvh, 365px);
   }
   .chips {
@@ -1082,7 +1092,7 @@ main[data-picking='true'] .controls {
 }
 .pick-bar {
   position: absolute;
-  bottom: 36px;
+  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   background: var(--surface);
@@ -1244,7 +1254,7 @@ main[data-picking='true'] .controls {
 }
 @media (max-height: 500px) {
   .pick-bar {
-    bottom: 25px;
+    bottom: calc(28px + env(safe-area-inset-bottom, 0px));
     padding: 6px 12px;
   }
   .pick-bar small {

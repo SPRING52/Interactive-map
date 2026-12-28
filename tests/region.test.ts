@@ -36,7 +36,7 @@ it('keeps unique local address suggestions within their recorded city', () => {
 })
 it('shows the latest release from CHANGE_LOG.md', () => {
   const log = readFileSync('CHANGE_LOG.md', 'utf8')
-  expect(log.match(/^## (\d+\.\d+)\b/m)?.[1]).toBe(version)
+  expect(log.match(/^## (\S+)/m)?.[1]).toBe(version)
 })
 describe('Team visits', () => {
   const me = { id: 'a', color: '#1244de', nickname: 'A', avatar: 'bike' as const }
