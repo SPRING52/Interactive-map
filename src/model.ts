@@ -32,6 +32,7 @@ export type Place = {
 export type Area = {
   id: string
   name: string
+  originalName?: string
   sv: string
   level: number
   parent: string | null
@@ -48,8 +49,28 @@ export const cities = [
   { code: '235', name: 'Kauniainen', xy: [24.71, 60.215] as XY, color: '#f3b12b' },
 ]
 
+// Navigation labels for the four unnamed Seutukartta statistical areas.
+// Keep the source polygons, IDs and the nine smaller visit areas unchanged.
+const kauniainenLabels = new Map([
+  ['2-2351001000', 'Keskusta'],
+  ['2-2351002000', 'Kasavuori'],
+  ['2-2351003000', 'Granibacken'],
+  ['2-2351004000', 'Gallträsk'],
+])
+
+function navigationShape(shape: Shape): Shape {
+  const area = shape.properties
+  const name = kauniainenLabels.get(area.id)
+  if (!name || !area.name.startsWith('№ ')) return shape
+  return { ...shape, properties: { ...area, name, originalName: area.name } }
+}
+
+export function placeAreaLabel(area: Area) {
+  return kauniainenLabels.get(area.parent ?? '') ?? area.name
+}
+
 export function hierarchy(data: Data) {
-  const shapes = new Map(data.areas.features.map((f) => [f.properties.id, f]))
+  const shapes = new Map(data.areas.features.map((f) => [f.properties.id, navigationShape(f)]))
   const children = new Map<string, Shape[]>()
   for (const f of shapes.values()) {
     const key = f.properties.parent ?? ''

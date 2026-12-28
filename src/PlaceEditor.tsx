@@ -12,7 +12,16 @@ import {
   X,
   Search,
 } from 'lucide-react'
-import { cities, matches, normalized, locate, similar, type Kind, type XY } from './model'
+import {
+  cities,
+  matches,
+  normalized,
+  locate,
+  similar,
+  placeAreaLabel,
+  type Kind,
+  type XY,
+} from './model'
 import { type TeamPlace, type Picking, type useCommunity } from './community'
 import { copy, type Lang } from './i18n'
 
@@ -110,7 +119,7 @@ export function PlaceEditor({
           .slice(0, 5)
   const outdated = initial && initial.revision !== rows.find((p) => p.id === initial.id)?.revision
   const archived = rows.filter((p) => p.archived && p.owner === source.me)
-  const location = area && cities.find((c) => c.code === area.city)?.name + ' · ' + area.name
+  const location = area && cities.find((c) => c.code === area.city)?.name + ' · ' + placeAreaLabel(area)
   useEffect(() => {
     const d = dialog.current!
     if (!picking) d.showModal()

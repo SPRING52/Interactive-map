@@ -125,10 +125,24 @@ describe('Seutukartta', () => {
     const island = data.places.find((p) => p.name === 'Suomenlinna-museo')!
     expect(shapes.get(island.area)?.properties.name).toBe('Suomenlinna')
   })
-  it('skips redundant levels without inventing toponyms', () => {
+  it('uses landmarks inside each of the four Kauniainen zones without renaming source features', () => {
+    const anchors = [
+      ['Keskusta', 24.725943, 60.21083],
+      ['Kasavuori', 24.703726, 60.214138],
+      ['Granibacken', 24.703733, 60.221252],
+      ['Gallträsk', 24.73191, 60.217194],
+    ] as const
+    for (const [i, [name, lon, lat]] of anchors.entries()) {
+      const zone = below('0-235').find((f) => booleanPointInPolygon([lon, lat], f))!
+      expect(zone.properties.name).toBe(name)
+      expect(zone.properties.originalName).toBe('№ 00' + (i + 1))
+      expect(originals.get(zone.properties.id)?.properties.name).toBe(zone.properties.originalName)
+    }
+  })
+  it('skips redundant levels and keeps small area codes', () => {
     expect(below('0-235')).toHaveLength(4)
     expect(below('2-0924061000')).toEqual([])
-    expect(path('3-2351001002').map((a) => a.name)).toEqual(['Kauniainen', '№ 001', '№ 002'])
+    expect(path('3-2351001002').map((a) => a.name)).toEqual(['Kauniainen', 'Keskusta', '№ 002'])
     expect(below().length).toBe(4)
     expect(data.places.filter((p) => p.city === '235' && contains('0-049', p))).toHaveLength(0)
     expect(cities.map((c) => data.places.filter((p) => contains('0-' + c.code, p)).length)).toEqual([

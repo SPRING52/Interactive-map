@@ -41,7 +41,17 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './ui.css'
 import { RegionMap } from './RegionMap'
 import { Brand, Skyline, Version } from './Art'
-import { cities, locate, hierarchy, matches, normalized, type Data, type View, type Kind } from './model'
+import {
+  cities,
+  locate,
+  hierarchy,
+  matches,
+  normalized,
+  placeAreaLabel,
+  type Data,
+  type View,
+  type Kind,
+} from './model'
 import { PlaceInfo } from './PlaceInfo'
 import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
 import { acceptsMark, type MarkFilter } from './marks'
@@ -524,7 +534,9 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
               {query &&
                 childrenAreas
                   .filter((a) =>
-                    normalized(a.properties.name + ' ' + a.properties.sv).includes(normalized(query)),
+                    normalized(
+                      [a.properties.name, a.properties.sv, a.properties.originalName].join(' '),
+                    ).includes(normalized(query)),
                   )
                   .map(({ properties: a }) => (
                     <button key={a.id} className="row" onClick={() => navigate({ area: a.id })}>
@@ -537,6 +549,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
               {places.map((p) => {
                 const Icon = p.symbol ? symbols[p.symbol as keyof typeof symbols] : icons[p.kind]
                 const info = summary?.byPlace.get(p.id)
+                const area = tree.shapes.get(p.area)?.properties
                 return (
                   <button key={p.id} className="row" onClick={() => navigate({ place: p.id })}>
                     <Icon className={p.kind} />
@@ -544,8 +557,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
                       {p.name}
                       <small>
                         {p.category && p.category + ' · '}
-                        {cities.find((c) => c.code === p.city)?.name} ·{' '}
-                        {tree.shapes.get(p.area)?.properties.name}
+                        {cities.find((c) => c.code === p.city)?.name} · {area && placeAreaLabel(area)}
                       </small>
                     </span>
                     {info ? (
@@ -622,6 +634,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
           © Helsingin kaupungin kaupunkiympäristö toimialan kaupunkimittauspalvelut, Helsingin seudun
           kunnat ja HSY, 2023.
         </p>
+        <p>{t.kauniainenLabels}</p>
         <p>
           <a href="https://servicemap.hel.fi">City of Helsinki Service Map</a>
         </p>

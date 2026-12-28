@@ -430,7 +430,7 @@ test('team place preview, search, GPS, edit, archive and restore', async ({ page
   await press('Выбрать точку')
   await expect(dialog.getByRole('checkbox')).toBeVisible()
   await press('Моя позиция')
-  await expect(page.locator('.pick-bar')).toContainText('Kauniainen')
+  await expect(page.locator('.pick-bar')).toContainText('Kauniainen · Granibacken')
   expect(saved).toBeUndefined()
   await press('Выбрать точку')
   await press('На карте')
