@@ -19,6 +19,10 @@ test('keyboard, pointer and touch navigation fit the active city in both themes 
         [620, 820],
       ]) {
     await page.setViewportSize({ width, height })
+    await expect(page.locator('.credits .version')).toBeInViewport()
+    expect(
+      await page.locator('.credits').evaluate((el) => el.getBoundingClientRect().left),
+    ).toBeGreaterThanOrEqual(0)
     if (height > 630) {
       await expect(page.locator('.top .brand')).toHaveText('To Go')
       await expect(page.locator('.top .brand img')).toHaveJSProperty('complete', true)

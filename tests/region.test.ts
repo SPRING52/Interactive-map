@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { areaAt, areaPainter } from '../src/mapAreas'
 import { acceptsMark, summarize } from '../src/marks'
 import { points } from '../src/style'
+import { version } from '../src/Art'
 import { readFileSync } from 'node:fs'
 import { booleanPointInPolygon } from '@turf/boolean-point-in-polygon'
 import { cities, hierarchy, matches, type Data } from '../src/model'
@@ -13,6 +14,10 @@ const { shapes, below, path, contains } = hierarchy(data)
 const areas: Data['areas']['features'] = JSON.parse(readFileSync('data/municipal.json', 'utf8')).features
 const originals = new Map(areas.map((a) => [a.properties.id, a]))
 const oodi = data.places.find((p) => p.id === 51342)!
+it('shows the latest release from CHANGE_LOG.md', () => {
+  const log = readFileSync('CHANGE_LOG.md', 'utf8')
+  expect(log.match(/^## (\d+\.\d+)\b/m)?.[1]).toBe(version)
+})
 describe('Team visits', () => {
   const me = { id: 'a', color: '#1244de', nickname: 'A', avatar: 'bike' as const }
   const friend = { ...me, id: 'b', color: '#117744' }
@@ -133,6 +138,29 @@ describe('Seutukartta', () => {
         parent = shapes.get(child.id)
       }
     }
+  })
+  it('keeps the active depth across boundaries, including the Kauniainen enclave', () => {
+    const pick = (from: string, xy: number[]) => {
+      const hits = data.areas.features
+        .filter((f) => booleanPointInPolygon(xy, f))
+        .map((f) => f.properties)
+      const target = areaAt(hits, shapes.get(from), below(from))
+      expect(areaAt(hits.reverse(), shapes.get(from), below(from))).toBe(target)
+      return target
+    }
+    const inside = [24.703, 60.216],
+      outside = [24.75, 60.23]
+    expect(pick('0-091', inside)).toBe('0-049')
+    expect(pick('0-049', inside)).toBe('0-235')
+    expect(pick('1-0491000000', inside)).toBe('0-235')
+    expect(pick('0-235', outside)).toBe('1-0491000000')
+    expect(pick('0-235', inside)).toBe('2-2351002000')
+    expect(pick('2-0491015000', inside)).toBe('2-2351002000')
+    expect(pick('3-0491015151', inside)).toBe('3-2351002004')
+    expect(pick('3-2351002004', inside)).toBeUndefined()
+    expect(pick('3-2351002004', [24.718, 60.2135])).toBe('3-2351002005')
+    expect(pick('3-2351002004', outside)).toBe('3-0491015151')
+    expect(pick('3-2351002004', [0, 0])).toBeUndefined()
   })
   it('keeps hit geometry fixed and only repaints changed highlights', () => {
     const map = { setFeatureState: vi.fn(), removeFeatureState: vi.fn() }

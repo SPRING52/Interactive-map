@@ -4,7 +4,7 @@ import worker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { Compass, Layers, Minus, Plus, Scan } from 'lucide-react'
 import { cities, type Area, type Data, type Place, type Shape, type View, type XY } from './model'
 import { points, style } from './style'
-import { areaAt, areaPainter } from './mapAreas'
+import { areaAt, areaPainter, districtId, navigationLevel } from './mapAreas'
 import { visitIcon } from './visitIcon'
 import type { summarize } from './marks'
 import { copy, type Lang } from './i18n'
@@ -29,6 +29,47 @@ type Props = {
   setHover: (id?: string) => void
 }
 const duration = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 620)
+
+// Keep the district button clear of the clusters at the current zoom.
+function placeDistrictLabel(map: GLMap, marker: Marker) {
+  if (!map.getLayer('pins')) return
+  const label = marker.getElement()
+  const { x, y } = map.project(marker.getLngLat())
+  const w = label.offsetWidth / 2,
+    h = label.offsetHeight / 2
+  const { clientWidth, clientHeight } = map.getContainer()
+  for (const gap of [24, 46, 68]) {
+    for (const [dx, dy] of [
+      [0, -h - gap],
+      [-w - gap, 0],
+      [w + gap, 0],
+      [0, h + gap],
+    ]) {
+      const left = x + dx - w,
+        top = y + dy - h
+      const right = x + dx + w,
+        bottom = y + dy + h
+      if (left < 6 || top < 64 || right > clientWidth - 6 || bottom > clientHeight - 24) continue
+      if (
+        map.queryRenderedFeatures(
+          [
+            [left - 3, top - 3],
+            [right + 3, bottom + 3],
+          ],
+          { layers: ['pins'] },
+        ).length
+      )
+        continue
+      label.style.visibility = ''
+      const covered = map.queryRenderedFeatures([x, y], { layers: ['pins'] }).length > 0
+      label.style.setProperty('--leader', (covered ? gap - 17 : gap) + 'px')
+      label.dataset.side = dx < 0 ? 'left' : dx > 0 ? 'right' : dy < 0 ? 'above' : 'below'
+      marker.setOffset([dx, dy])
+      return
+    }
+  }
+  label.style.visibility = 'hidden'
+}
 
 function frame(map: GLMap, p: Props, animate: boolean) {
   const panel = document.querySelector<HTMLElement>('.panel')!
@@ -142,7 +183,7 @@ export function RegionMap(props: Props) {
     instance.on('mousemove', (e) => {
       const p = latest.current
       if (!instance.getLayer('districts')) return
-      if ((e.originalEvent.target as HTMLElement).closest('.city-pin')) return
+      if ((e.originalEvent.target as HTMLElement).closest('.maplibregl-marker')) return
       const hit = instance.queryRenderedFeatures(e.point, { layers: ['pins', 'districts'] })
       const hover = areaAt(
         hit.filter((f) => f.layer.id === 'districts').map((f) => f.properties as Area),
@@ -218,13 +259,19 @@ export function RegionMap(props: Props) {
     map.setStyle(style(props.data.areas, props.dark), { diff: false })
   }, [map, props.dark])
   useEffect(() => {
+    if (!map || !version || !map.getLayer('peers')) return
+    const level = props.selected && navigationLevel(props.selected.properties)
+    map.setFilter('peers', ['==', 'level', level || -1])
+  }, [map, version, props.selected])
+  useEffect(() => {
     if (!map || !version || !map.getLayer('cities')) return
     paint.current?.(
-      props.hover ?? props.selected?.properties.id,
+      props.overview ? props.hover : props.selected?.properties.id,
       props.childrenAreas,
       props.overview,
       props.preview && !props.summary ? props.place?.area : undefined,
       props.summary?.opened,
+      props.hover,
     )
   }, [
     map,
@@ -281,6 +328,25 @@ export function RegionMap(props: Props) {
     return () => cancelAnimationFrame(id)
   }, [map, props.selected, props.place, props.home, props.preview, props.hidden])
   const selectedMark = props.place && props.summary?.byPlace.get(props.place.id)
+  useEffect(() => {
+    if (!map || props.selected?.properties.id !== '0-049') return
+    const label = document.createElement('button')
+    label.className = 'district-pin'
+    label.dataset.side = 'above'
+    label.textContent = 'Kauniainen'
+    label.onmouseenter = label.onfocus = () => latest.current.setHover(districtId)
+    label.onmouseleave = label.onblur = () => latest.current.setHover()
+    label.onclick = () => latest.current.navigate({ area: districtId })
+    const marker = new Marker({ element: label, offset: [0, -40] })
+      .setLngLat([24.711, 60.215])
+      .addTo(map)
+    const position = () => placeDistrictLabel(map, marker)
+    map.on('idle', position)
+    return () => {
+      map.off('idle', position)
+      marker.remove()
+    }
+  }, [map, props.selected])
   useEffect(() => {
     if (!map) return
     if (props.place) {

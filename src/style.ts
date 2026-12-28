@@ -6,6 +6,7 @@ import type {
 } from 'maplibre-gl'
 import type { Areas, Place } from './model'
 import { cities } from './model'
+import { districtId } from './mapAreas'
 import type { Summary } from './marks'
 
 export function points(places: Place[], marks?: Map<number, Summary>) {
@@ -158,6 +159,17 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
       },
     },
     {
+      id: 'peers',
+      source: 'areas',
+      type: 'line',
+      filter: ['==', 'level', -1],
+      paint: {
+        'line-color': dark ? '#d6e5fa' : '#364860',
+        'line-width': 1.15,
+        'line-opacity': 0.6,
+      },
+    },
+    {
       id: 'interior',
       source: 'areas',
       type: 'line',
@@ -166,6 +178,16 @@ export function style(areas: Areas, dark: boolean): StyleSpecification {
         'line-opacity': ['case', ['boolean', ['feature-state', 'interior'], false], 0.85, 0],
         'line-width': 1.4,
         'line-dasharray': [4, 3],
+      },
+    },
+    {
+      id: 'kauniainen',
+      source: 'areas',
+      type: 'line',
+      filter: ['==', 'id', districtId],
+      paint: {
+        'line-color': dark ? '#ffca64' : '#a95b06',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.3, 12, 2.5],
       },
     },
     {

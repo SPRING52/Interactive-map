@@ -31,7 +31,7 @@ import '@fontsource-variable/unbounded'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './ui.css'
 import { RegionMap } from './RegionMap'
-import { Brand, Skyline } from './Art'
+import { Brand, Skyline, Version } from './Art'
 import {
   cities,
   hierarchy,
@@ -155,6 +155,14 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
       search('')
       setList(false)
       setFilters(false)
+      // Rebuild the trail when jumping sideways or using a breadcrumb.
+      // Back always goes up one visible level, even after crossing cities.
+      const trail: View[] = tree.path(view.area).map(({ id }) => ({ area: id }))
+      // The last two official levels can share a single visible breadcrumb.
+      // Keep the exact hit level for the next sideways move.
+      if (trail.length) trail[trail.length - 1] = view
+      setHistory([{}, ...trail])
+      return
     }
     setHistory((h) => [...h, view])
   }
@@ -505,6 +513,7 @@ function App({ data, lang, setLang }: { data: Data; lang: Lang; setLang: (lang: 
         )}
       </section>
       <aside className="credits">
+        <Version />
         <a target="_blank" rel="noreferrer" href="https://openfreemap.org/">
           OpenFreeMap
         </a>

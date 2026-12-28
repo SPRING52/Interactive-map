@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { Bike, Compass, Mountain, Ship, Star, Trees, X } from 'lucide-react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { Brand } from './Art'
+import { Brand, Version } from './Art'
 import { copy, type Lang } from './i18n'
 
 const avatars = {
@@ -123,6 +123,7 @@ export function TeamGate({ lang, children }: { lang: Lang; children: ReactNode }
   return (
     <main className="loading">
       <section className="gate">
+        <Version />
         <Brand />
         <p role="status">{!configured || unavailable ? t.config : error ? t.denied : t.private}</p>
         {configured && !loading && (
@@ -195,6 +196,7 @@ function TeamSession({
   return (
     <main className="loading">
       <section className="gate">
+        <Version />
         <Brand />
         <p role="status">{profiles ? t.denied : t.checking}</p>
         {profiles && (

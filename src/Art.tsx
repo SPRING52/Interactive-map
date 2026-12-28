@@ -1,3 +1,9 @@
+export const version = '0.1'
+
+export function Version() {
+  return <small className="version">v{version}</small>
+}
+
 export function Brand() {
   return (
     <div className="brand">

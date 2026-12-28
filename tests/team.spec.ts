@@ -52,6 +52,7 @@ test('private mode gates the map, loads the team and clears it on exit', async (
   await page.goto('/')
   await expect(page).toHaveTitle('To Go')
   await expect(page.locator('.gate .brand')).toHaveText('To Go')
+  await expect(page.locator('.gate .version')).toHaveText(/^v\d+\.\d+$/)
   await expect(page.locator('.map')).toHaveCount(0)
   await page.getByText('Войти через Google').click()
   await expect(page.locator('.gate').getByRole('status')).toContainText('Приватный вход ещё не настроен')

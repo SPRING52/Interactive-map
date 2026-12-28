@@ -46,6 +46,6 @@ values (1, 'first@example.test');
 
 ## Локальная проверка
 
-`npm test` применяет обе миграции в PGlite с тестовыми таблицами и ролями для Auth и Storage. `npm run test:team` поднимает отдельный тестовый сервер и проверяет интерфейс с имитацией HTTP и WebSocket, в том числе в двух независимых браузерных контекстах. Оба режима обходятся без реальных аккаунтов. Вход владельца через Google уже подтверждён. Отдельной проверки требуют вход друга, события Realtime, Storage и поведение после отзыва сеанса в облаке.
+`npm test` применяет обе миграции в PGlite с тестовыми таблицами и ролями для Auth и Storage. `npm run test:team` поднимает отдельный тестовый сервер и проверяет интерфейс с имитацией HTTP и WebSocket, в том числе в двух независимых браузерных контекстах. Оба режима обходятся без реальных аккаунтов. Вход обоих участников через Google подтверждён в Supabase. Отдельной проверки требуют события Realtime, Storage и поведение после отзыва сеанса в облаке.
 
 Справочные материалы — [триггер профиля](https://supabase.com/docs/guides/auth/managing-user-data), [права строк](https://supabase.com/docs/guides/database/postgres/row-level-security), [Storage](https://supabase.com/docs/guides/storage/security/access-control) и [Realtime](https://supabase.com/docs/guides/realtime/postgres-changes).
