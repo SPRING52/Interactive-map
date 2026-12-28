@@ -1,4 +1,4 @@
-export const version = '0.3'
+export const version = '0.4'
 
 export function Version() {
   return <small className="version">v{version}</small>

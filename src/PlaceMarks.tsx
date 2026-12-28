@@ -3,6 +3,8 @@ import type { Place } from './model'
 import { copy, type Lang } from './i18n'
 import type { Summary, Flag, MarkFilter } from './marks'
 import type { useMarks } from './useMarks'
+import type { WalkState } from './useWalks'
+import { walkCopy } from './walkCopy'
 
 type Marks = NonNullable<ReturnType<typeof useMarks>>
 const filters: MarkFilter[] = [
@@ -69,8 +71,23 @@ export function VisitBadge({ info, lang, friend }: { info: Summary; lang: Lang; 
   )
 }
 
-export function PlaceMarks({ marks, place, lang }: { marks: Marks; place: Place; lang: Lang }) {
+export function PlaceMarks({
+  marks,
+  place,
+  lang,
+  walks,
+}: {
+  marks: Marks
+  place: Place
+  lang: Lang
+  walks: WalkState | null
+}) {
   const t = copy[lang]
+  const wt = walkCopy[lang]
+  const repeats =
+    walks?.snapshot?.repeats
+      .filter((r) => r.mine && r.place === place.id)
+      .reduce((sum, r) => sum + r.total, 0) ?? 0
   const { summary, pending, failed, friend } = marks
   const info = summary?.byPlace.get(place.id)
   if (!info) return marks.loadError ? null : <p role="status">{t.markLoading}</p>
@@ -92,15 +109,19 @@ export function PlaceMarks({ marks, place, lang }: { marks: Marks; place: Place;
         {(Object.keys(actions) as Flag[]).map((field) => {
           const Icon = actions[field]
           const active = !!info.mine?.[field]
-          const label = field === 'visited' ? (active ? t.undoVisit : t.visit) : t[field]
+          const label =
+            field === 'visited' ? (active ? (repeats ? wt.undo : t.undoVisit) : t.visit) : t[field]
           const busy = pending?.id === place.id && pending.field === field
           return (
             <button
               key={field}
-              disabled={!!pending || marks.loadError}
+              disabled={!!pending || marks.loadError || walks?.busy}
               aria-pressed={active}
               aria-label={label}
-              onClick={() => void marks.save({ id: place.id, field, value: !active })}
+              onClick={async () => {
+                await marks.save({ id: place.id, field, value: !active })
+                if (field === 'visited') void walks?.load()
+              }}
             >
               <Icon aria-hidden="true" fill={active && field !== 'visited' ? 'currentColor' : 'none'} />
               <span>
@@ -111,10 +132,31 @@ export function PlaceMarks({ marks, place, lang }: { marks: Marks; place: Place;
           )
         })}
       </div>
+      {info.mine?.visited && walks && (
+        <button
+          className="repeat-visit"
+          disabled={walks.busy || !!pending || marks.loadError || !walks.snapshot}
+          onClick={() => void walks.repeat(place.id)}
+        >
+          {wt.repeat}
+          {repeats > 0 && (
+            <small>
+              {wt.myCount} · {repeats}
+            </small>
+          )}
+        </button>
+      )}
       {failed?.id === place.id && !marks.loadError && (
         <div role="alert" className="mark-warning">
           {t.saveError}
-          <button onClick={() => void marks.save(failed)}>{t.retry}</button>
+          <button
+            onClick={async () => {
+              await marks.save(failed)
+              if (failed.field === 'visited') void walks?.load()
+            }}
+          >
+            {t.retry}
+          </button>
         </div>
       )}
     </section>

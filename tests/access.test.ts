@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { setupMap, applyWalks } from './localDb'
 import { readFileSync } from 'node:fs'
 
 it('runs the team migration and exercises grants, invitations, revocation and row policies', async () => {
@@ -18,25 +19,7 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
       provider,
     ])
   try {
-    // Model only the Supabase primitives referenced by the migration.
-    await db.exec(`
- create role anon;create role authenticated;
- create schema auth;create schema storage;
- grant usage on schema auth,storage to anon,authenticated;
- create table auth.users(id uuid primary key,email text,raw_app_meta_data jsonb,email_confirmed_at timestamptz);
- create table auth.identities(user_id uuid,provider text,identity_data jsonb);
- create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
- create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
- create table storage.objects(bucket_id text,name text);
- create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/')$$;
- alter table storage.objects enable row level security;
- grant select,insert,delete on storage.objects to anon,authenticated;
- create publication supabase_realtime;
- insert into auth.users values('${id(3)}','other@example.test','{"provider":"google"}',now());
- `)
-    await db.exec(readFileSync('supabase/migrations/20261226144334_private_team.sql', 'utf8'))
-    await db.exec(readFileSync('supabase/migrations/20261227124520_place_marks.sql', 'utf8'))
-    await db.exec(readFileSync('supabase/migrations/20261228094320_team_places.sql', 'utf8'))
+    await setupMap(db)
     const ids = JSON.parse(readFileSync('public/data/places.json', 'utf8')).map(
       (p: { id: number }) => p.id,
     )
@@ -166,10 +149,90 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
     expect(
       (await db.query('select visited from public.place_marks where place_id=$1', [placeId])).rows,
     ).toEqual([{ visited: true }])
+    await db.exec('reset role')
+    const saved = await readMarks()
+    await applyWalks(db)
+    expect(await readMarks().then((r) => r.rows)).toEqual(saved.rows)
+    const call = async (op: string, fields: Record<string, unknown> = {}) =>
+      (
+        await db.query<{ value: import('../src/walks').WalkSnapshot }>(
+          'select public.walk_api($1::jsonb) as value',
+          [JSON.stringify({ op, ...fields })],
+        )
+      ).rows[0].value
+    const read = () => call('read')
+    const start = { id: id(5) }
+    await login(1)
+    expect(await read()).toMatchObject({ walks: [], inbox: [], repeats: [] })
+    await expect(db.query('select * from private.visit_events')).rejects.toThrow()
+    await expect(db.query('update public.walk_updates set revision=0')).rejects.toThrow()
+    await call('repeat', { id: id(6), place: 51342 })
+    await call('repeat', { id: id(6), place: 51342 })
+    await login(2)
+    expect((await read()).inbox).toEqual([])
+    await expect(call('repeat', { id: id(7), place: 51342 })).rejects.toThrow(/not_visited/)
+    await call('start', start)
+    await call('start', start)
+    await login(1)
+    await expect(call('start', { id: id(8) })).rejects.toThrow(/conflict/)
+    const current = (await read()).walks[0]
+    expect(Date.parse(current.ended_at) - Date.parse(current.started_at)).toBe(43200000)
+    for (const n of [7, 8]) await call('repeat', { id: id(n), place: 51342, walk: start.id })
+    expect((await read()).repeats[0].total).toBe(3)
+    await db.exec('update public.place_marks set visited=false where place_id=51342')
+    expect((await readMarks()).rows[0].visited).toBe(true)
+    expect((await read()).repeats[0].total).toBe(2)
+    await call('finish', start)
+    await expect(call('finish', start)).rejects.toThrow(/conflict/)
+    const edit = {
+      ...start,
+      title: 'Nuuksio',
+      note: 'Lake',
+      revision: 2,
+      start: new Date(Date.now() - 7200000).toISOString(),
+      end: new Date(Date.now() - 3600000).toISOString(),
+    }
+    await call('edit', edit)
+    await expect(call('edit', edit)).rejects.toThrow(/conflict/)
+    await expect(call('edit', { ...edit, revision: 3, end: '2100-01-01' })).rejects.toThrow()
+    await login(2)
+    const inbox = (await read()).inbox
+    expect(inbox).toHaveLength(2)
+    expect(inbox[0].cancelled).toBe(true)
+    await expect(call('confirm', { event: inbox[0].id })).rejects.toThrow()
+    const event = inbox[1].id
+    await call('seen', { through: event })
+    expect((await read()).inbox[1]).toMatchObject({ seen: true, confirmed: false })
+    await login(1)
+    await expect(call('confirm', { event })).rejects.toThrow()
+    await login(2)
+    await call('start', { id: id(9) })
+    await call('confirm', { event })
+    await call('confirm', { event })
+    expect((await readMarks()).rows.find((r) => r.user_id === id(2))?.visited).toBe(true)
+    await login(1)
+    expect((await read()).inbox).toEqual([])
+    await db.exec('reset role')
+    expect(
+      (await db.query('select walk from private.visit_events where reply_to=$1', [event])).rows,
+    ).toEqual([{ walk: start.id }])
+    await db.exec(
+      "update private.walks set started_at=now()-interval '36 hours',ended_at=now()-interval '24 hours' where revision=1",
+    )
+    await login(1)
+    await call('start', { id: id(4) })
+    expect((await read()).walks).toHaveLength(3)
+    await call('finish', { id: id(4) })
+    await db.exec('insert into public.place_marks(place_id,visited) values(7245,true)')
+    await login(2)
+    expect((await read()).inbox[0]).toMatchObject({ place: 7245, walk: null, confirmed: false })
     await login(0)
+    await expect(read()).rejects.toThrow()
     await expect(readPlaces()).rejects.toThrow()
     await login(3)
     expect((await readPlaces()).rows).toEqual([])
+    await expect(read()).rejects.toThrow()
+    await expect(call('start', start)).rejects.toThrow()
     await expect(insertPlace()).rejects.toThrow()
     expect((await readMarks()).rows).toEqual([])
     await expect(mark()).rejects.toThrow()
@@ -178,6 +241,7 @@ it('runs the team migration and exercises grants, invitations, revocation and ro
     await expect(upload(3)).rejects.toThrow()
     await db.exec('reset role;delete from private.invites where slot=1')
     await login(1)
+    await expect(read()).rejects.toThrow()
     expect((await readMarks()).rows).toEqual([])
     expect((await db.query('update public.place_marks set visited=false')).affectedRows).toBe(0)
     expect((await profiles()).rows).toHaveLength(0)

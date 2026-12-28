@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { Mark } from '../src/marks'
+import { PGlite } from '@electric-sql/pglite'
+import { setupMap, applyWalks } from './localDb'
 
 async function setSession(page: Page, id: string) {
   await page.evaluate(
@@ -170,6 +172,7 @@ test('a late join and profile edits sync across sessions, revoked access closes 
           )
           send('phx_reply', { status: 'ok', response: { postgres_changes: filters } }, ref)
           const table = filters[0].table
+          if (table === 'walk_updates') return
           const subscribers =
             table === 'profiles' ? listeners : table === 'team_places' ? placeListeners : markListeners
           subscribers.set(client, (type) => {
@@ -613,5 +616,186 @@ test('team photos require sharing, survive reload and only the author can delete
     await press('Фото команди')
     await expect(gallery).toContainText('Тут ще немає')
     await press('Закрити')
+  }
+})
+
+test('shared walk, late confirmation, diary and statistics with two sessions and PostgreSQL', async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  const db = new PGlite()
+  const touch = info.project.name === 'touch'
+  const other = await browser.newPage({
+    baseURL,
+    hasTouch: !touch,
+    isMobile: !touch,
+    viewport: touch ? { width: 1280, height: 800 } : { width: 390, height: 844 },
+  })
+  const id = (n: number) => '22222222-2222-4222-8222-22222222222' + n
+  const senders = new Map<Page, () => void>()
+  const failures: string[] = []
+  const press = async (client: Page, selector: string) => {
+    const el = client.locator(selector)
+    if (client === page ? touch : !touch) await el.tap()
+    else await el.click()
+  }
+  const dialog = (client: Page) => client.locator('.walk-dialog')
+  async function connect(client: Page, n: number) {
+    client.on('pageerror', (e) => failures.push(e.message))
+    await client.routeWebSocket('wss://helsinki-test.supabase.co/**', (ws) => {
+      ws.onMessage((raw) => {
+        const [join, ref, topic, event, payload] = JSON.parse(String(raw))
+        const send = (name: string, value: unknown, reply: string | null = null) =>
+          ws.send(JSON.stringify([join, reply, topic, name, value]))
+        if (event === 'phx_join') {
+          const filters = payload.config.postgres_changes.map((f: object, i: number) => ({
+            ...f,
+            id: i + 1,
+          }))
+          send('phx_reply', { status: 'ok', response: { postgres_changes: filters } }, ref)
+          if (filters[0]?.table === 'walk_updates')
+            senders.set(client, () =>
+              send('postgres_changes', {
+                ids: [1],
+                data: {
+                  type: 'UPDATE',
+                  schema: 'public',
+                  table: 'walk_updates',
+                  columns: [],
+                  record: { id: 1 },
+                },
+              }),
+            )
+        } else if (event === 'heartbeat' || event === 'phx_leave')
+          send('phx_reply', { status: 'ok', response: {} }, ref)
+      })
+    })
+    await client.route('https://helsinki-test.supabase.co/**', async (route) => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      const cmd = req.method() === 'POST' ? req.postDataJSON() : null
+      const api = path.endsWith('/rpc/walk_api')
+      const mark = path.endsWith('/place_marks') && req.method() === 'POST'
+      if (!['/rest/v1/profiles', '/rest/v1/place_marks', '/rest/v1/team_places'].includes(path) && !api)
+        return route.fulfill({ status: 403, json: {} })
+      try {
+        const data = await db.transaction(async (tx) => {
+          await tx.exec("set local role authenticated;set local request.jwt.claim.sub='" + id(n) + "'")
+          if (api)
+            return (
+              await tx.query<{ result: unknown }>('select public.walk_api($1::jsonb) as result', [
+                JSON.stringify(cmd.cmd),
+              ])
+            ).rows[0].result
+          if (mark)
+            return (
+              await tx.query(
+                'insert into public.place_marks(place_id,visited) values($1,true) returning *',
+                [cmd.place_id],
+              )
+            ).rows[0]
+          return (await tx.query('select * from public.' + path.split('/').pop())).rows
+        })
+        await route.fulfill({ json: data })
+        if (mark || (api && cmd.cmd.op !== 'read')) senders.forEach((send) => send())
+      } catch (e) {
+        failures.push(String(e))
+        await route.fulfill({ status: 409, json: { message: 'conflict' } })
+      }
+    })
+    await client.goto('/')
+    await setSession(client, id(n))
+    await expect(client.locator('.start-walk')).toBeEnabled()
+  }
+  try {
+    await setupMap(db)
+    await db.exec(`insert into private.invites(slot,email) values(1,'first@example.test'),(2,'second@example.test');
+      insert into auth.users values('${id(1)}','first@example.test','{"provider":"google"}',now()),('${id(2)}','second@example.test','{"provider":"google"}',now());
+      insert into auth.identities select id,'google',jsonb_build_object('email',email,'email_verified',true) from auth.users;`)
+    await applyWalks(db)
+    if (touch) await page.setViewportSize({ width: 320, height: 700 })
+    await connect(page, 1)
+    await connect(other, 2)
+    await page.screenshot({ path: '.cache/walk-home-' + info.project.name + '.png' })
+    await press(page, '.start-walk')
+    await press(page, '.walk-dialog footer button:first-child')
+    await expect(page.locator('.walk-live')).toHaveCount(0)
+    await press(page, '.start-walk')
+    await press(page, '.walk-dialog .walk-accent')
+    await expect(other.locator('.walk-live time')).toBeVisible()
+    await page.reload()
+    await expect(page.locator('.walk-live')).toContainText('Прогулка в процессе')
+    await page.getByRole('searchbox').fill('Oodi')
+    await page.locator('.rows .row').filter({ hasText: 'Keskustakirjasto Oodi' }).first().click()
+    await press(page, '.mark-buttons button:first-child')
+    await expect(other.locator('.walk-toast')).toContainText('Oodi')
+    await press(page, '.repeat-visit')
+    await expect(page.locator('.repeat-visit')).toContainText('1')
+    await expect(other.locator('.walk-bell b')).toHaveText('2')
+    await press(other, '.walk-toast button:last-child')
+    await press(other, '.walk-toggle')
+    await other.screenshot({ path: '.cache/walk-live-' + info.project.name + '.png' })
+    await press(other, '.walk-expanded .walk-accent')
+    await press(other, '.walk-dialog footer button:first-child')
+    await expect(other.locator('.walk-live')).toBeVisible()
+    await press(other, '.walk-toggle')
+    await press(other, '.walk-expanded .walk-accent')
+    await press(other, '.walk-dialog footer .walk-accent')
+    await expect(dialog(other)).toContainText('Итоги прогулки')
+    await expect(page.locator('.walk-live')).toHaveCount(0)
+    await press(other, '.walk-dialog header button:last-child')
+    await expect(page.locator('.walk-toast')).toContainText('Итоги прогулки')
+    await press(page, '.walk-toast button:last-child')
+    await other.reload()
+    await press(other, '.walk-bell')
+    await expect(other.locator('.walk-notice')).toHaveCount(2)
+    await press(other, '.walk-dialog .walk-subtle')
+    await expect(other.locator('.walk-bell b')).toHaveCount(0)
+    await press(other, '.walk-notice:last-child .walk-accent')
+    await expect(dialog(other)).toContainText('Вы подтвердили визит')
+    await expect(other.locator('.walk-notice .walk-accent')).toHaveText('Подтвердить повторный визит')
+    await press(other, '.walk-notice .walk-accent')
+    await expect(other.locator('.walk-notice .walk-accent')).toHaveCount(0)
+    await press(other, '.walk-dialog header button:last-child')
+    await press(page, '.account')
+    await press(page, '.walk-links button:first-child')
+    await press(page, '.walk-card')
+    await press(page, '.walk-dialog .walk-accent')
+    await dialog(page).locator('input').first().fill('Oodi & Esplanadi')
+    await dialog(page).locator('textarea').fill('Зайти ещё раз')
+    await press(page, '.walk-dialog form button')
+    await expect(dialog(page)).toContainText('Зайти ещё раз')
+    await press(page, '.walk-dialog header button:first-child')
+    await press(page, '.walk-tabs button:last-child')
+    await expect(page.locator('.walk-calendar [data-walk=true]')).toHaveCount(1)
+    await page.screenshot({ path: '.cache/walk-diary-' + info.project.name + '.png' })
+    await press(page, '.walk-calendar [data-walk=true]')
+    await expect(page.locator('.walk-card')).toContainText('Oodi & Esplanadi')
+    await press(other, '.account')
+    await press(other, '.walk-links button:first-child')
+    await expect(other.locator('.walk-card')).toContainText('Oodi & Esplanadi')
+    await press(page, '.walk-dialog header button:last-child')
+    await press(page, '.account')
+    await press(page, '.walk-links button:last-child')
+    await expect(page.locator('.walk-metrics dd').last()).toHaveText('2')
+    await press(page, '.walk-tabs button:last-child')
+    await expect(page.locator('.walk-table tbody tr')).toHaveCount(1)
+    expect(await page.locator('.walk-table').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+    expect(await dialog(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: '.cache/walk-stats-' + info.project.name + '.png' })
+    await press(page, '.walk-dialog header button:last-child')
+    for (const lang of ['uk', 'don']) {
+      await page.locator('.language select').selectOption(lang)
+      await press(page, '.walk-bell')
+      await expect(dialog(page)).toContainText('Сповіщення')
+      await press(page, '.walk-dialog header button:last-child')
+    }
+    expect(failures).toEqual([])
+  } finally {
+    await other.close()
+    await db.close()
   }
 })

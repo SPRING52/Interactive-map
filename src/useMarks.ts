@@ -4,7 +4,7 @@ import { summarize, type Flag, type Mark } from './marks'
 import { useTeam } from './team'
 
 const columns = 'user_id,place_id,visited,favorite,wanted,revision'
-type Change = { id: number; field: Flag; value: boolean }
+type Change = { id: number; field: Flag; value: boolean; undoRevision?: number }
 
 export function useMarks(places: Place[]) {
   const team = useTeam()
@@ -48,13 +48,13 @@ export function useMarks(places: Place[]) {
     request.current = null
     setLoadError(false)
     setRows(data)
-    setFailed((change) =>
-      change &&
-      !!data.find((m) => m.user_id === me?.id && m.place_id === change.id)?.[change.field] ===
-        change.value
-        ? undefined
-        : change,
-    )
+    setFailed((change) => {
+      if (!change) return
+      const current = data.find((m) => m.user_id === me?.id && m.place_id === change.id)
+      // Undoing a repeat can leave visited=true. Never retry against a newer visit.
+      if (change.undoRevision !== undefined && current?.revision !== change.undoRevision) return
+      return !!current?.[change.field] === change.value ? undefined : change
+    })
   }, [db, me?.id])
 
   useEffect(() => {
@@ -90,6 +90,8 @@ export function useMarks(places: Place[]) {
     const { id, field, value } = change
     const mine = summary.byPlace.get(id)?.mine
     if (!!mine?.[field] === value) return
+    if (change.undoRevision !== undefined && mine?.revision !== change.undoRevision) return
+    if (field === 'visited' && !value) change = { ...change, undoRevision: mine?.revision }
     const controller = new AbortController()
     saving.current = controller
     setPending(change)

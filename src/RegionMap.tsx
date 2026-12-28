@@ -26,13 +26,16 @@ type Props = {
   hover?: string
   home: number
   overview: boolean
+  walking: boolean
   hidden: boolean
   navigate: (view: View) => void
   setHover: (id?: string) => void
 }
 const duration = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 620)
 
-function frame(map: GLMap, p: Props, animate: boolean) {
+const fitting = new WeakSet<GLMap>()
+
+function frame(map: GLMap, p: Props, animate: boolean, pitch = 0) {
   if (p.picking) {
     if (p.picking.origin)
       map.easeTo({
@@ -50,7 +53,7 @@ function frame(map: GLMap, p: Props, animate: boolean) {
   const mobile = matchMedia('(max-width: 760px)').matches
   const padding = mobile
     ? {
-        top: 72,
+        top: p.walking && innerHeight > 630 ? 122 : 72,
         bottom: p.hidden ? 38 : Math.min(innerHeight - 140, innerHeight - rect.y + 34),
         left: 24,
         right: 36,
@@ -78,6 +81,7 @@ function frame(map: GLMap, p: Props, animate: boolean) {
     const node = map.getContainer()
     delete node.dataset.fitted
     const check = () => {
+      fitting.delete(map)
       const a = map.project([box[0], box[3]])
       const b = map.project([box[2], box[1]])
       node.dataset.fitted = String(
@@ -91,12 +95,20 @@ function frame(map: GLMap, p: Props, animate: boolean) {
       ...camera,
       padding: { left: 0, right: 0, bottom: 0, top: 0 },
       duration: time,
-      pitch: 0,
+      pitch,
       bearing: 0,
     })
-    if (map.isMoving()) map.once('moveend', check)
-    else check()
+    if (map.isMoving()) {
+      fitting.add(map)
+      map.once('moveend', check)
+    } else check()
   }
+}
+
+// A quick tilt during a return to the region must preserve the target bounds.
+function orient(map: GLMap, p: Props, pitch: number, bearing = map.getBearing()) {
+  if (fitting.has(map)) frame(map, p, true, pitch)
+  else map.easeTo({ bearing, pitch, duration: duration() })
 }
 
 export function RegionMap(props: Props) {
@@ -314,6 +326,7 @@ export function RegionMap(props: Props) {
     props.home,
     props.preview,
     props.hidden,
+    props.walking,
     !!props.picking,
     props.picking?.origin,
   ])
@@ -380,16 +393,10 @@ export function RegionMap(props: Props) {
           <button title={t.region} onClick={() => props.navigate({})}>
             <Scan />
           </button>
-          <button
-            title={t.north}
-            onClick={() => map.easeTo({ bearing: 0, pitch: 0, duration: duration() })}
-          >
+          <button title={t.north} onClick={() => orient(map, props, 0, 0)}>
             <Compass />
           </button>
-          <button
-            title={t.tilt}
-            onClick={() => map.easeTo({ pitch: map.getPitch() > 15 ? 0 : 47, duration: duration() })}
-          >
+          <button title={t.tilt} onClick={() => orient(map, props, map.getPitch() > 15 ? 0 : 47)}>
             <Layers />
           </button>
           <div className="zoom">

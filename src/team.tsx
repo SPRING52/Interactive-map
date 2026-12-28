@@ -11,6 +11,7 @@ import { Bike, Compass, Mountain, Ship, Star, Trees, X } from 'lucide-react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Brand, Version } from './Art'
 import { copy, type Lang } from './i18n'
+import { WalkLinks } from './WalkPanel'
 
 const avatars = {
   compass: Compass,
@@ -227,7 +228,13 @@ function Badge({ profile }: { profile: Profile }) {
   )
 }
 
-export function ProfileMenu({ lang }: { lang: Lang }) {
+export function ProfileMenu({
+  lang,
+  openWalks,
+}: {
+  lang: Lang
+  openWalks?: (tab: 'stats' | 'diary') => void
+}) {
   const team = useContext(context)
   const modal = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState<Profile>()
@@ -270,6 +277,15 @@ export function ProfileMenu({ lang }: { lang: Lang }) {
           <X />
         </button>
         <h1>{t.team}</h1>
+        {openWalks && (
+          <WalkLinks
+            lang={lang}
+            open={(tab) => {
+              modal.current?.close()
+              openWalks(tab)
+            }}
+          />
+        )}
         {profiles.map((p) => (
           <p className="member" key={p.id}>
             <Badge profile={p} />

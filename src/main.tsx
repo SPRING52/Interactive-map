@@ -57,6 +57,8 @@ import { TeamPhotos } from './TeamPhotos'
 import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
 import { acceptsMark, type MarkFilter } from './marks'
 import { useMarks } from './useMarks'
+import { useWalks } from './useWalks'
+import { StartWalk, WalkBell, WalkPanel } from './WalkPanel'
 import { useCommunity, type Picking, type TeamPlace } from './community'
 import { PlaceEditor, symbols } from './PlaceEditor'
 import { TeamGate, ProfileMenu } from './team'
@@ -105,6 +107,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
   const [kinds, setKinds] = useState<Kind[]>([])
   const [markFilter, setMarkFilter] = useState<MarkFilter | ''>('')
   const marks = useMarks(data.places)
+  const walks = useWalks(marks?.load)
   const summary = marks?.summary
   const [filters, setFilters] = useState(false)
   const [list, setList] = useState(false)
@@ -241,6 +244,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
           navigate,
           setHover,
           overview,
+          walking: !!walks?.active,
           hidden: hidden || !!picking,
           picking,
           onPick: (xy: [number, number]) =>
@@ -271,7 +275,8 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
       <div className="top">
         <Brand />
         <div className="settings">
-          <ProfileMenu lang={lang} />
+          <ProfileMenu lang={lang} openWalks={walks?.show} />
+          {walks && <WalkBell lang={lang} state={walks} />}
           <button
             title={hidden ? t.show : t.hide}
             aria-expanded={!hidden}
@@ -308,6 +313,14 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
           </button>
         </div>
       </div>
+      {walks && !picking && (
+        <WalkPanel
+          lang={lang}
+          state={walks}
+          marks={summary?.byPlace}
+          places={[...data.places, ...source.rows.filter((r) => r.archived)]}
+        />
+      )}
       <section id="sidebar" className="panel" hidden={hidden || !!picking} aria-label={t.map}>
         <button
           className="handle"
@@ -478,7 +491,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
             })
           ) : place ? (
             <div className="detail">
-              {marks && <PlaceMarks marks={marks} lang={lang} place={place} />}
+              {marks && <PlaceMarks marks={marks} lang={lang} place={place} walks={walks} />}
               {marks && <TeamPhotos key={'gallery-' + place.id} place={place} lang={lang} />}
               {place.owner && (
                 <div className="community-label">
@@ -581,6 +594,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
             </>
           )}
         </div>
+        {!place && walks && <StartWalk state={walks} lang={lang} />}
         {place ? (
           <a
             className="primary"
