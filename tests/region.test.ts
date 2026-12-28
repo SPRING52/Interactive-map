@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { areaAt, areaPainter } from '../src/mapAreas'
 import { acceptsMark, summarize } from '../src/marks'
-import { points } from '../src/style'
+import { points, style } from '../src/style'
 import { version } from '../src/Art'
 import { readFileSync } from 'node:fs'
 import { booleanPointInPolygon } from '@turf/boolean-point-in-polygon'
@@ -14,6 +14,16 @@ const { shapes, below, path, contains } = hierarchy(data)
 const areas: Data['areas']['features'] = JSON.parse(readFileSync('data/municipal.json', 'utf8')).features
 const originals = new Map(areas.map((a) => [a.properties.id, a]))
 const oodi = data.places.find((p) => p.id === 51342)!
+it('keeps Espoo blue and opened districts green in both map themes', () => {
+  const espoo = cities.find((c) => c.code === '049')!
+  expect(espoo.color).toBe('#2667ee')
+  for (const dark of [true, false]) {
+    const layers = style(data.areas, dark).layers
+    for (const id of ['selection', 'borders', 'districts'])
+      expect(JSON.stringify(layers.find((l) => l.id === id)?.paint)).toContain(espoo.color)
+    expect(layers.find((l) => l.id === 'opened')?.paint).toMatchObject({ 'fill-color': '#17dba3' })
+  }
+})
 it('resolves team points against full polygons and checks nearby names without counting self', () => {
   expect(locate(data.areas, [24.711, 60.215])?.city).toBe('235')
   expect(locate(data.areas, [24.93, 60.05])?.city).toBe('091')

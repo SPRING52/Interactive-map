@@ -515,7 +515,7 @@ dialog::backdrop {
     width: 100%;
     height: var(--sheet);
     max-height: calc(100dvh - 68px);
-    padding: 0 16px max(10px, env(safe-area-inset-bottom));
+    padding: 0 16px calc(29px + env(safe-area-inset-bottom, 0px));
     border-radius: 22px 22px 0 0;
   }
   main[data-expanded='true'] .panel {
@@ -589,7 +589,7 @@ dialog::backdrop {
     margin-top: 7px;
   }
   .credits {
-    bottom: var(--sheet);
+    bottom: env(safe-area-inset-bottom, 0px);
     font-size: 10px;
     gap: 5px;
     padding: 4px 7px;
@@ -1259,5 +1259,172 @@ main[data-picking='true'] .controls {
   }
   .pick-bar small {
     display: none;
+  }
+}
+
+.detail .photo-open,
+.gallery .photo-action,
+.gallery footer button {
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 12px;
+  font-weight: 800;
+  border-radius: 12px;
+}
+.photo-open,
+.gallery button:not(.primary) {
+  background: var(--muted);
+}
+.photo-open:hover,
+.gallery button:not(.primary):hover {
+  background: var(--line);
+}
+.gallery {
+  width: min(94vw, 600px);
+  max-width: 94vw;
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 3vw, 20px);
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.gallery header,
+.gallery footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gallery header {
+  text-align: left;
+  margin-bottom: 16px;
+}
+.gallery header div {
+  flex: 1;
+  min-width: 0;
+}
+.gallery button {
+  margin: 0;
+}
+.gallery .primary {
+  min-height: 44px;
+  margin: 0;
+  background: #cc4020;
+}
+.gallery footer button {
+  flex: 1;
+  margin: 0;
+  padding: 4px;
+  height: auto;
+}
+.gallery footer .danger {
+  background: #bc2835;
+  color: white;
+}
+.gallery footer .danger:hover {
+  background: #98202d;
+}
+.gallery p,
+.gallery [role='status'] {
+  font-size: 14px;
+  margin: 12px 0;
+}
+.gallery [role='alert'] {
+  border-left: 3px solid var(--accent);
+  text-align: left;
+  padding: 8px 12px;
+  background: var(--muted);
+}
+.gallery progress {
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 10px;
+}
+.photo-tile {
+  position: relative;
+  border-radius: 12px;
+  background: var(--muted);
+}
+.photo-tile img {
+  width: 100%;
+  aspect-ratio: 1.35;
+  display: block;
+  object-fit: cover;
+  border-radius: 12px 12px 0 0;
+}
+.photo-tile button {
+  font-size: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: 4px;
+}
+.photo-tile button:last-child:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.gallery .photo-retry {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  height: auto;
+  padding: 10px;
+}
+.photo-view {
+  display: grid;
+  place-items: center;
+  background: var(--muted);
+  border-radius: 14px;
+  min-height: 80px;
+}
+.photo-view img {
+  display: block;
+  max-width: 100%;
+  max-height: 55dvh;
+  border-radius: 12px;
+}
+.gallery .photo-grid + button {
+  margin: 12px 0 0;
+}
+
+/* Keep all four cities and the action clear of the attribution in landscape. */
+@media (min-width: 560px) and (max-width: 760px) and (max-height: 530px) {
+  main[data-hidden='false'][data-expanded='false']:has(.cities) {
+    --sheet: max(48dvh, calc(184px + env(safe-area-inset-bottom, 0px)));
+  }
+  main[data-expanded='false']
+    .panel:not([hidden]):has(.cities):not(:has(.mark-warning, .mark-filter, .chips)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 16px 44px minmax(44px, 1fr) 47px;
+    column-gap: 12px;
+  }
+  main[data-expanded='false'] .panel:has(.cities) .handle,
+  main[data-expanded='false'] .cities {
+    grid-column: 1 / -1;
+  }
+  main[data-expanded='false'] .cities {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+  }
+  main[data-expanded='false'] .panel:has(.cities) .team-progress {
+    grid-area: 4 / 1;
+    align-self: center;
+    margin: 0;
+  }
+  main[data-expanded='false'] .panel:has(.cities) .primary {
+    grid-row: 4;
+    grid-column: 2;
+  }
+  main[data-expanded='false'] .panel:has(.cities) h1 {
+    font-size: 13px;
   }
 }

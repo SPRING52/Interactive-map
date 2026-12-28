@@ -89,8 +89,14 @@ test('private mode gates the map, loads the team and clears it on exit', async (
     await press('Показать панель')
     await expect(page.locator('#sidebar')).toBeVisible()
     const restored = (await credits.boundingBox())!
-    const panel = (await page.locator('#sidebar').boundingBox())!
-    expect(restored.y + restored.height).toBeCloseTo(width <= 760 ? panel.y : height, 0)
+    expect(restored.y + restored.height).toBeCloseTo(height, 0)
+    const action = (await page.locator('#sidebar .primary').boundingBox())!
+    if (width <= 760) expect(action.y + action.height).toBeLessThanOrEqual(restored.y)
+    await expect(page.locator('.credits button')).toBeInViewport({ ratio: 1 })
+    if (width === 695) {
+      for (const city of await page.locator('.cities .city').all())
+        await expect(city).toBeInViewport({ ratio: 0.99 })
+    }
   }
   if (touch) await page.setViewportSize({ width: 320, height: 700 })
   expect(
@@ -475,4 +481,137 @@ test('team place preview, search, GPS, edit, archive and restore', async ({ page
   await page.locator('.row').first().click()
   await expect(page.locator('.heading h1')).toHaveText('Ride Stop')
   await expect(page.locator('.edit-place')).toHaveCount(0)
+})
+
+test('team photos require sharing, survive reload and only the author can delete', async ({
+  page,
+}, info) => {
+  const touch = info.project.name === 'touch'
+  const profiles = [
+    { id: 'first', nickname: 'Aurora', color: '#1274ee', avatar: 'star' },
+    { id: 'second', nickname: 'Otso', color: '#149c78', avatar: 'trees' },
+  ]
+  const objects = new Map<string, Buffer>()
+  let fail = true
+  await page.routeWebSocket('wss://helsinki-test.supabase.co/**', () => {})
+  await page.route('https://helsinki-test.supabase.co/**', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.pathname === '/rest/v1/profiles') return route.fulfill({ json: profiles })
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ json: [] })
+    if (!url.pathname.startsWith('/storage/v1/object/')) return route.fulfill({ status: 403, json: {} })
+    const owner = req.headers().authorization?.split('fixture-')[1]
+    expect(['first', 'second']).toContain(owner)
+    if (url.pathname.endsWith('/list/team-photos')) {
+      const { prefix, search } = req.postDataJSON()
+      const json = [...objects.keys()]
+        .filter((k) => k.startsWith(prefix + '/') && (!search || k.endsWith(search)))
+        .map((k) => ({ name: k.split('/').pop(), created_at: '2026-12-28T12:00:00Z' }))
+      return route.fulfill({ json })
+    }
+    const path = url.pathname.split('/team-photos/')[1]
+    if (req.method() === 'GET') {
+      const body = objects.get(path)
+      return body
+        ? route.fulfill({ body, contentType: 'image/jpeg' })
+        : route.fulfill({ status: 404, json: {} })
+    }
+    if (req.method() === 'DELETE') {
+      const { prefixes } = req.postDataJSON() as { prefixes: string[] }
+      const removed = prefixes.filter((key) => key.startsWith(owner + '/') && objects.delete(key))
+      return route.fulfill({ json: removed.map((name) => ({ name })) })
+    }
+    expect(req.method()).toBe('POST')
+    expect(path).toMatch(/^first\/places\/51342\/(thumb|full)\/[a-f0-9-]{36}\.jpg$/)
+    expect(owner).toBe('first')
+    if (fail && path.includes('/full/')) {
+      fail = false
+      return route.fulfill({ status: 403, json: { message: 'failure fixture' } })
+    }
+    const form = await new Response(new Uint8Array(req.postDataBuffer()!), {
+      headers: { 'Content-Type': req.headers()['content-type'] },
+    }).formData()
+    const blob = form.get('') as File
+    expect(blob.type).toBe('image/jpeg')
+    const bytes = Buffer.from(await blob.arrayBuffer())
+    expect(bytes.includes('GPS-test-marker')).toBe(false)
+    expect(bytes[0]).toBe(255)
+    objects.set(path, bytes)
+    return route.fulfill({ json: { Key: 'team-photos/' + path, Id: 'test' } })
+  })
+  const gallery = page.locator('.gallery')
+  async function press(name: string) {
+    const button = page.getByRole('button', { name, exact: true })
+    if (touch) await button.tap()
+    else await button.click()
+  }
+  async function open(id: string) {
+    await setSession(page, id)
+    await page.getByRole('searchbox').fill('Oodi')
+    await page.locator('.rows .row').filter({ hasText: 'Keskustakirjasto Oodi' }).first().click()
+    await press('Фото команды')
+    await expect(gallery).toBeVisible()
+  }
+  if (touch) await page.setViewportSize({ width: 320, height: 700 })
+  await page.goto('/')
+  await open('first')
+  await expect(gallery).toContainText('Здесь ещё нет')
+  const input = gallery.locator('input')
+  await input.setInputFiles({ name: 'invalid.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('bad') })
+  await expect(gallery.getByRole('alert')).toContainText('JPEG')
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 2048
+    canvas.height = 1024
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#2667ee'
+    ctx.fillRect(0, 0, 2048, 1024)
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  })
+  const raw = Buffer.from(jpeg, 'base64')
+  const marker = Buffer.from('Exif\0\0GPS-test-marker')
+  const buffer = Buffer.concat([
+    raw.subarray(0, 2),
+    Buffer.from([255, 225, 0, marker.length + 2]),
+    marker,
+    raw.subarray(2),
+  ])
+  await input.setInputFiles({ name: 'private-name.jpg', mimeType: 'image/jpeg', buffer })
+  const width = (selector: string) =>
+    gallery.locator(selector).evaluate((img: HTMLImageElement) => img.naturalWidth)
+  await expect.poll(() => width('.photo-view img')).toBe(1600)
+  expect(await gallery.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
+  await page.screenshot({ path: '.cache/v03-gallery-' + info.project.name + '.png' })
+  expect(objects.size).toBe(0)
+  await press('Поделиться')
+  await expect(gallery.getByRole('alert')).toContainText('Не удалось отправить')
+  expect(objects.size).toBe(0)
+  await press('Повторить')
+  await expect.poll(() => width('.photo-tile img')).toBe(320)
+  expect(objects.size).toBe(2)
+  await expect(gallery.locator('.photo-tile')).toHaveCount(1)
+  await press('Закрыть')
+  await open('second')
+  await expect(gallery.locator('.photo-tile')).toContainText('Aurora')
+  await gallery.locator('.photo-tile button').click()
+  await expect.poll(() => width('.photo-view img')).toBe(1600)
+  await expect(gallery.getByText('Удалить фото')).toHaveCount(0)
+  expect(await gallery.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
+  await press('Закрыть')
+  await open('first')
+  await gallery.locator('.photo-tile button').click()
+  await press('Удалить фото')
+  await press('Отмена')
+  expect(objects.size).toBe(2)
+  await press('Удалить фото')
+  await press('Удалить фото')
+  await expect(gallery).toContainText('Здесь ещё нет')
+  expect(objects.size).toBe(0)
+  await press('Закрыть')
+  for (const lang of ['uk', 'don']) {
+    await page.locator('.language select').selectOption(lang)
+    await press('Фото команди')
+    await expect(gallery).toContainText('Тут ще немає')
+    await press('Закрити')
+  }
 })

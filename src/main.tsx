@@ -53,6 +53,7 @@ import {
   type Kind,
 } from './model'
 import { PlaceInfo } from './PlaceInfo'
+import { TeamPhotos } from './TeamPhotos'
 import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
 import { acceptsMark, type MarkFilter } from './marks'
 import { useMarks } from './useMarks'
@@ -478,6 +479,7 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
           ) : place ? (
             <div className="detail">
               {marks && <PlaceMarks marks={marks} lang={lang} place={place} />}
+              {marks && <TeamPhotos key={'gallery-' + place.id} place={place} lang={lang} />}
               {place.owner && (
                 <div className="community-label">
                   {place.category || t[place.kind]} · {t.yourPlaces}

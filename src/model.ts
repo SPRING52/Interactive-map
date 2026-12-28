@@ -44,7 +44,7 @@ export type Data = { areas: Areas; places: Place[] }
 export type View = { area?: string; place?: number; group?: number[] }
 export const cities = [
   { code: '091', name: 'Helsinki', xy: [24.968, 60.192] as XY, color: '#ff714f' },
-  { code: '049', name: 'Espoo', xy: [24.66, 60.224] as XY, color: '#15c4a4' },
+  { code: '049', name: 'Espoo', xy: [24.66, 60.224] as XY, color: '#2667ee' },
   { code: '092', name: 'Vantaa', xy: [25.013, 60.316] as XY, color: '#a587ff' },
   { code: '235', name: 'Kauniainen', xy: [24.71, 60.215] as XY, color: '#f3b12b' },
 ]
