@@ -8,7 +8,8 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4174',
     channel: process.env.BROWSER_CHANNEL || 'msedge',
-    launchOptions: { args: ['--enable-unsafe-swiftshader'] },
+    // Keep the entire emulated phone inside the native window for touch scrolling.
+    launchOptions: { args: ['--enable-unsafe-swiftshader', '--window-size=1440,1200'] },
     screenshot: 'only-on-failure',
   },
   webServer: {

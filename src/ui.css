@@ -493,7 +493,9 @@ dialog::backdrop {
 @media (max-width: 760px) {
   main {
     --pad: 10px;
-    --sheet: min(40dvh, 328px);
+    --middle: min(40dvh, 328px);
+    --full-sheet: 82dvh;
+    --sheet: var(--middle);
   }
   .top {
     top: max(var(--pad), env(safe-area-inset-top));
@@ -519,19 +521,47 @@ dialog::backdrop {
     border-radius: 22px 22px 0 0;
   }
   main[data-expanded='true'] .panel {
-    height: 82dvh;
+    height: var(--full-sheet);
+  }
+  .handle,
+  .panel h1 {
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
   }
   .handle {
     display: flex;
     position: relative;
-    min-height: 24px;
-    touch-action: none;
+    min-height: 30px;
+    margin-inline: -12px;
+  }
+  .handle.reveal {
+    position: absolute;
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    width: 86px;
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  main[data-sliding] .reveal {
+    opacity: 0;
+  }
+  main[data-sliding] .panel[hidden] {
+    display: flex;
+  }
+  main[data-sliding] .panel {
+    overflow: clip;
+    pointer-events: none;
   }
   .handle span {
+    pointer-events: none;
     width: 42px;
     height: 4px;
     border-radius: 4px;
-    background: var(--line);
+    background: var(--dim);
   }
   .handle svg {
     position: absolute;
@@ -646,7 +676,7 @@ dialog::backdrop {
 }
 @media (max-height: 765px) and (max-width: 760px) {
   main {
-    --sheet: min(47dvh, 292px);
+    --middle: min(47dvh, 292px);
   }
   .cities .city {
     min-height: 48px;
@@ -677,7 +707,7 @@ dialog::backdrop {
 }
 @media (max-height: 630px) and (max-width: 760px) {
   main {
-    --sheet: 46dvh;
+    --middle: 46dvh;
   }
   .panel {
     top: auto;
@@ -692,7 +722,7 @@ dialog::backdrop {
   .primary {
     margin-top: 3px;
   }
-  .handle {
+  .panel .handle {
     min-height: 16px;
   }
   .heading {
@@ -886,8 +916,8 @@ article p {
   }
 }
 @media (max-width: 760px) and (min-height: 680px) {
-  main[data-hidden='false']:has(.detail) {
-    --sheet: min(52dvh, 410px);
+  main:has(.detail) {
+    --middle: min(52dvh, 410px);
   }
 }
 @media (max-width: 760px) and (max-height: 679px) {
@@ -897,8 +927,8 @@ article p {
   .cities .city {
     min-height: 44px;
   }
-  main[data-hidden='false']:has(.detail) {
-    --sheet: 53dvh;
+  main:has(.detail) {
+    --middle: 53dvh;
   }
 }
 .team-progress {
@@ -1038,8 +1068,8 @@ article p {
   .team-progress {
     margin-bottom: 4px;
   }
-  main[data-hidden='false'][data-expanded='false']:has(.team-progress) {
-    --sheet: min(48dvh, 365px);
+  main:has(.team-progress) {
+    --middle: min(48dvh, 365px);
   }
   .chips {
     max-height: 18dvh;
@@ -1397,8 +1427,8 @@ main[data-picking='true'] .controls {
 
 /* Keep all four cities and the action clear of the attribution in landscape. */
 @media (min-width: 560px) and (max-width: 760px) and (max-height: 530px) {
-  main[data-hidden='false'][data-expanded='false']:has(.cities) {
-    --sheet: max(48dvh, calc(184px + env(safe-area-inset-bottom, 0px)));
+  main:has(.cities) {
+    --middle: max(48dvh, calc(184px + env(safe-area-inset-bottom, 0px)));
   }
   main[data-expanded='false']
     .panel:not([hidden]):has(.cities):not(:has(.mark-warning, .mark-filter, .chips)) {

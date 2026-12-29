@@ -58,6 +58,7 @@ import { MarkFilters, PlaceMarks, VisitBadge } from './PlaceMarks'
 import { acceptsMark, type MarkFilter } from './marks'
 import { useMarks } from './useMarks'
 import { useWalks } from './useWalks'
+import { useSheet } from './useSheet'
 import { StartWalk, WalkBell, WalkPanel } from './WalkPanel'
 import { useCommunity, type Picking, type TeamPlace } from './community'
 import { PlaceEditor, symbols } from './PlaceEditor'
@@ -220,7 +221,10 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   })
-  const startY = useRef(0)
+  const sheet = useSheet(hidden || !!picking, expanded, (nextHidden, nextExpanded) => {
+    hide(nextHidden)
+    expand(nextExpanded)
+  })
   return (
     <main
       className={dark ? 'dark' : ''}
@@ -321,19 +325,31 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
           places={[...data.places, ...source.rows.filter((r) => r.archived)]}
         />
       )}
-      <section id="sidebar" className="panel" hidden={hidden || !!picking} aria-label={t.map}>
+      {hidden && !picking && (
+        <button
+          className="handle reveal"
+          title={t.panel}
+          aria-controls="sidebar"
+          aria-expanded={false}
+          {...sheet.grip}
+          onClick={sheet.toggle}
+        >
+          <span />
+        </button>
+      )}
+      <section
+        ref={sheet.panel}
+        id="sidebar"
+        className="panel"
+        hidden={hidden || !!picking}
+        aria-label={t.map}
+      >
         <button
           className="handle"
           title={t.panel}
           aria-expanded={expanded}
-          onTouchStart={(e) => {
-            startY.current = e.touches[0].clientY
-          }}
-          onTouchEnd={(e) => {
-            const dy = e.changedTouches[0].clientY - startY.current
-            if (Math.abs(dy) > 18) expand(dy < 0)
-          }}
-          onClick={() => expand(!expanded)}
+          {...sheet.grip}
+          onClick={sheet.toggle}
         >
           <span />
           {expanded ? <ChevronDown /> : <ChevronUp />}
@@ -416,7 +432,9 @@ function App({ data: base, lang, setLang }: { data: Data; lang: Lang; setLang: (
               <ArrowLeft />
             </button>
           )}
-          <h1>{place ? place.name : overview ? t.select : (selected?.properties.name ?? t.result)}</h1>
+          <h1 {...sheet.grip}>
+            {place ? place.name : overview ? t.select : (selected?.properties.name ?? t.result)}
+          </h1>
           {marks && !place && !current.group && (
             <button
               className="add-place"
